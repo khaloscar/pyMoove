@@ -509,3 +509,544 @@ def check_bin_interactions(
     print()
 
     return detected_count / len(replacements)
+
+
+def detect_bin_interactions_optimized_v2(
+        positions: pd.DataFrame,
+        bin_statistics: pd.DataFrame,
+        bins,
+        max_bin_distance: float = 1.0,
+        bout_interval: int = 20,
+        cooldown: int = 30,
+        require_exchange: bool = True,
+        exchange_window: float = 23.0,
+        minimum_distance_change: float = 0.5,
+        minimum_track_fixes: int = 2,
+) -> pd.DataFrame:
+    """The optimized v2 detect_bin_interactions(), for internal use only
+    Verification results: 
+
+
+    bin_interactions DataFrame verification and runtime:
+        Running Original...
+        Detected interactions: 10,038
+        Runtime: 67.813 s
+
+        Running V2...
+        Detected interactions: 10,038
+        Runtime: 1.748 s
+
+        VERIFIED: Identical bin interactions.
+
+
+    validate bin interactions from interaction detection:
+        Validating Original...
+        Actual replacements: 111
+        Bin interactions: 10038
+        80 / 111 replacement events were detected
+
+        Detected replacements: 10038
+        Actual replacements: 111
+        Detected replacements labeled as real: 97
+        Detected replacements labeled as not real: 9941
+
+
+        Validating V2...
+        Actual replacements: 111
+        Bin interactions: 10038
+        80 / 111 replacement events were detected
+
+        Detected replacements: 10038
+        Actual replacements: 111
+        Detected replacements labeled as real: 97
+        Detected replacements labeled as not real: 9941
+
+
+        VERIFIED: Identical recall, labels and replacement IDs.
+
+
+        gos_event tables verification:
+            Building GOS events for Original...
+            GOS events: 10,038
+            Runtime: 17.925 s
+
+            Building GOS events for V2...
+            GOS events: 10,038
+            Runtime: 18.745 s
+
+            VERIFIED: Identical GOS event tables.
+
+        feature table verification:
+
+            Building feature table for Original...
+            Feature table shape: (10038, 27)
+            Runtime: 10.363 s
+            label
+            0    9941
+            1      97
+            Name: count, dtype: int64
+
+            Building feature table for V2...
+            Feature table shape: (10038, 27)
+            Runtime: 10.142 s
+            label
+            0    9941
+            1      97
+            Name: count, dtype: int64
+
+            VERIFIED: Identical labelled feature tables.
+
+        train / test split equality:
+
+            VERIFIED: Identical X
+            VERIFIED: Identical X_train
+            VERIFIED: Identical X_test
+            VERIFIED: Identical y_demo
+            VERIFIED: Identical y_train
+            VERIFIED: Identical y_test
+
+        FULL PREPROCESSING PIPELINE VERIFIED.
+
+    BENCHMARKS:
+
+                            Original:       V2	        Speedup
+        Detection:  	    67.813	        1.748	    38.789
+        Validation: 	    0.269	        0.317	    0.847
+        GOS event_table	    17.925	        18.745	    0.956
+        Feature_table:	    10.363	        10.142	    1.022
+        Total:              96.369	        30.952	    3.113
+
+        """
+
+    # --------------------------------------------------
+    # 1. Prepare spatial index
+    # --------------------------------------------------
+
+    x = positions["x"].to_numpy()
+    y = positions["y"].to_numpy()
+
+    # Sort x-coordinates once for spatial binary searches
+    x_order = np.argsort(x)
+    x_sorted = x[x_order]
+
+    # Numerical tolerance for spatial prefiltering
+    eps = (
+        np.finfo(x.dtype).eps
+        if np.issubdtype(x.dtype, np.floating)
+        else np.finfo(float).eps
+    )
+
+    # --------------------------------------------------
+    # 2. Prepare sorted cow trajectories
+    # --------------------------------------------------
+
+    cow_tracks = {}
+
+    if require_exchange:
+
+        position_data = positions[
+            ["IDs", "Time", "datetime", "x", "y"]
+        ].copy()
+
+        position_data["IDs"] = (
+            position_data["IDs"].astype(str)
+        )
+
+        position_data["Time"] = pd.to_numeric(
+            position_data["Time"],
+            errors="coerce",
+        )
+
+        position_data["datetime"] = pd.to_datetime(
+            position_data["datetime"],
+            utc=True,
+            errors="coerce",
+        )
+
+        position_data = position_data.dropna()
+
+        for cow_id, group in position_data.groupby(
+            "IDs", sort=False
+        ):
+
+            group = group.sort_values("Time")
+
+            cow_tracks[str(cow_id)] = (
+                group["Time"].to_numpy(dtype=float),
+                group["x"].to_numpy(),
+                group["y"].to_numpy(),
+            )
+
+        del position_data
+
+    rows = []
+
+    # --------------------------------------------------
+    # 3. Iterate through feeding bins
+    # --------------------------------------------------
+
+    for bin_id in bins:
+
+        bin_row = bin_statistics.loc[
+            bin_statistics["bin"] == bin_id
+        ]
+
+        if bin_row.empty:
+            continue
+
+        cx = float(bin_row.iloc[0]["centroid_x"])
+        cy = float(bin_row.iloc[0]["centroid_y"])
+
+        if not np.isfinite([cx, cy]).all():
+            continue
+
+        if max_bin_distance < 0:
+            continue
+
+        # ----------------------------------------------
+        # 4. Spatial binary search
+        # ----------------------------------------------
+
+        padding = 8 * eps * max(
+            1.0, abs(cx), max_bin_distance
+        )
+
+        lo = np.searchsorted(
+            x_sorted,
+            cx - max_bin_distance - padding,
+            side="left",
+        )
+
+        hi = np.searchsorted(
+            x_sorted,
+            cx + max_bin_distance + padding,
+            side="right",
+        )
+
+        indices = x_order[lo:hi]
+
+        # Exact circular distance criterion
+        distances = np.sqrt(
+            (x[indices] - cx)**2
+            + (y[indices] - cy)**2
+        )
+
+        indices = indices[
+            distances <= max_bin_distance
+        ]
+
+        # Restore original row order before sorting by time
+        indices = np.sort(indices)
+
+        if len(indices) < 2:
+            continue
+
+        nearby = (
+            positions.iloc[indices][
+                ["IDs", "Time", "datetime"]
+            ]
+            .sort_values("Time")
+        )
+
+        times = nearby["Time"].to_numpy(dtype=float)
+        datetimes = nearby["datetime"].array
+
+        # Replace string IDs with integer codes
+        cow_codes, cow_names = pd.factorize(
+            nearby["IDs"].astype(str),
+            sort=False,
+        )
+
+        # ----------------------------------------------
+        # 5. Identify simultaneous observations
+        # ----------------------------------------------
+
+        boundaries = np.r_[
+            0,
+            np.flatnonzero(
+                times[1:] != times[:-1]
+            ) + 1,
+            len(times),
+        ]
+
+        starts = boundaries[:-1]
+        sizes = np.diff(boundaries)
+
+        multiple = sizes >= 2
+
+        starts = starts[multiple]
+        sizes = sizes[multiple]
+
+        # Number of possible cow pairs at each timestamp
+        counts = sizes * (sizes - 1) // 2
+
+        offsets = np.r_[
+            0,
+            np.cumsum(counts),
+        ]
+
+        n_candidates = int(offsets[-1])
+
+        if n_candidates == 0:
+            continue
+
+        # ----------------------------------------------
+        # 6. Vectorized candidate pair construction
+        # ----------------------------------------------
+
+        left = np.empty(n_candidates, dtype=np.intp)
+        right = np.empty_like(left)
+        anchors = np.empty_like(left)
+
+        for size in np.unique(sizes):
+
+            selected = sizes == size
+
+            a, b = np.triu_indices(
+                int(size), k=1
+            )
+
+            destination = (
+                offsets[:-1][selected, None]
+                + np.arange(len(a))
+            )
+
+            base = starts[selected, None]
+
+            left[destination] = base + a
+            right[destination] = base + b
+            anchors[destination] = base
+
+        cow_u = cow_codes[left]
+        cow_v = cow_codes[right]
+
+        candidate_times = times[anchors]
+
+        # ----------------------------------------------
+        # 7. Vectorized exchange evaluation
+        # ----------------------------------------------
+
+        if require_exchange:
+
+            # Combine both cows from every candidate
+            codes = np.r_[cow_u, cow_v]
+
+            evaluation_times = np.r_[
+                candidate_times,
+                candidate_times,
+            ]
+
+            before = np.full(
+                2 * n_candidates, np.nan
+            )
+
+            change = np.full(
+                2 * n_candidates, np.nan
+            )
+
+            # Group candidate evaluations by cow
+            order = np.argsort(
+                codes, kind="stable"
+            )
+
+            sorted_codes = codes[order]
+
+            boundaries = np.r_[
+                0,
+                np.flatnonzero(
+                    sorted_codes[1:] != sorted_codes[:-1]
+                ) + 1,
+                len(order),
+            ]
+
+            for start, end in zip(
+                boundaries[:-1],
+                boundaries[1:],
+            ):
+
+                j = order[start:end]
+
+                cow_id = str(
+                    cow_names[codes[j[0]]]
+                )
+
+                track = cow_tracks.get(cow_id)
+
+                if track is None:
+                    continue
+
+                track_times, track_x, track_y = track
+
+                distances = np.sqrt(
+                    (track_x - cx)**2
+                    + (track_y - cy)**2
+                )
+
+                # Preserve the original prefix-sum approach
+                prefix = np.empty(
+                    len(distances) + 1,
+                    dtype=float,
+                )
+
+                prefix[0] = 0.0
+
+                np.cumsum(
+                    distances.astype(float, copy=False),
+                    out=prefix[1:],
+                )
+
+                t = evaluation_times[j]
+
+                # Before window
+                bl = np.searchsorted(
+                    track_times,
+                    t - exchange_window,
+                    side="left",
+                )
+
+                br = np.searchsorted(
+                    track_times,
+                    t,
+                    side="right",
+                )
+
+                # After window
+                al = np.searchsorted(
+                    track_times,
+                    t + bout_interval,
+                    side="left",
+                )
+
+                ar = np.searchsorted(
+                    track_times,
+                    t + bout_interval + exchange_window,
+                    side="right",
+                )
+
+                n_before = br - bl
+                n_after = ar - al
+
+                valid = (
+                    (n_before >= minimum_track_fixes)
+                    & (n_after >= minimum_track_fixes)
+                    & (n_before > 0)
+                    & (n_after > 0)
+                )
+
+                before_mean = (
+                    prefix[br[valid]]
+                    - prefix[bl[valid]]
+                ) / n_before[valid]
+
+                after_mean = (
+                    prefix[ar[valid]]
+                    - prefix[al[valid]]
+                ) / n_after[valid]
+
+                before[j[valid]] = before_mean
+
+                change[j[valid]] = (
+                    after_mean - before_mean
+                )
+
+            # Determine roles simultaneously
+            u_is_reactor = (
+                before[:n_candidates]
+                <= before[n_candidates:]
+            )
+
+            reactor = np.where(
+                u_is_reactor,
+                cow_u,
+                cow_v,
+            )
+
+            actor = np.where(
+                u_is_reactor,
+                cow_v,
+                cow_u,
+            )
+
+            reactor_change = np.where(
+                u_is_reactor,
+                change[:n_candidates],
+                change[n_candidates:],
+            )
+
+            actor_change = np.where(
+                u_is_reactor,
+                change[n_candidates:],
+                change[:n_candidates],
+            )
+
+            accepted = np.flatnonzero(
+                (reactor_change >= minimum_distance_change)
+                & (actor_change <= -minimum_distance_change)
+            )
+
+        else:
+
+            reactor = cow_u
+            actor = cow_v
+
+            accepted = range(n_candidates)
+
+        # ----------------------------------------------
+        # 8. Sequential cooldown evaluation
+        # ----------------------------------------------
+
+        cooldown_until = {}
+
+        for i in accepted:
+
+            pair = (
+                min(cow_u[i], cow_v[i]),
+                max(cow_u[i], cow_v[i]),
+            )
+
+            time = candidate_times[i]
+
+            if time < cooldown_until.get(pair, -np.inf):
+                continue
+
+            rows.append((
+                "",
+                str(cow_names[reactor[i]]),
+                bin_id,
+                datetimes[anchors[i]],
+                str(cow_names[actor[i]]),
+                bout_interval,
+            ))
+
+            cooldown_until[pair] = time + cooldown
+
+    # --------------------------------------------------
+    # 9. Construct final DataFrame
+    # --------------------------------------------------
+
+    result = pd.DataFrame(
+        rows,
+        columns=[
+            "repl_id",
+            "reactor_cow",
+            "bin",
+            "time",
+            "actor_cow",
+            "bout_interval",
+        ],
+    )
+
+    result = result.astype({
+        "repl_id": "string",
+        "reactor_cow": "string",
+        "actor_cow": "string",
+        "bin": "int32",
+        "bout_interval": "float64",
+    })
+
+    result["time"] = pd.to_datetime(
+        result["time"],
+        utc=True,
+    ).astype("datetime64[us, UTC]")
+
+    return result
