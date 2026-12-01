@@ -154,6 +154,23 @@ def load_processed_dataset(dataFolderPath: str | Path)->datasetFull:
     return dataset
 
 
+def load_bin_interactions_parquet(filePath: str | Path) -> pd.DataFrame:
+
+    df = pd.read_parquet(filePath)
+
+    df = df.astype({
+        "repl_id": "string",
+        "reactor_cow": "string",
+        "actor_cow": "string",
+        "bin": "int32",
+        "bout_interval": "float64",
+    })
+
+    df["time"] = pd.to_datetime(df["time"], utc=True)
+
+    return df
+
+
 #################################################################################
 ## Raw Loading of data
 #################################################################################
