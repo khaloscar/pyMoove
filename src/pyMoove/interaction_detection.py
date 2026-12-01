@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 import numpy as np
 import pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
 
 #Column information for data['positions']:
 #                        dtype
@@ -18,713 +19,387 @@ import pandas as pd
 # Feeding bin distance
 # Interaction time criterion
 
-def _exchange_roles_v2(
-    cow_positions: dict[str, pd.DataFrame],
-    cow_1: str,
-    cow_2: str,
-    cx: float,
-    cy: float,
-    event_time: float,
-    bout_interval: float,
-    exchange_window: float,
-    max_bin_distance: float,
-    minimum_distance_change: float,
-    minimum_track_fixes: int,
-) -> tuple[str, str] | None:
-    """Identify the departing and approaching cow in a candidate event."""
-
-    before_start = event_time - exchange_window
-    before_end = event_time
-    after_start = event_time + bout_interval
-    after_end = after_start + exchange_window
-
-    before_distances: dict[str, float] = {}
-    after_distances: dict[str, float] = {}
-
-    for cow_id in (cow_1, cow_2):
-        positions = cow_positions[cow_id]
-
-        if positions is None:
-            return None
-
-        times = positions['times']
-        x = positions['x']
-        y = positions['y']
-
-        before_start_index = np.searchsorted(times, before_start, side='left')
-        before_end_index = np.searchsorted(times, before_end, side='right')
-        after_start_index = np.searchsorted(times, after_start, side='left')
-        after_end_index = np.searchsorted(times, after_end, side='right')
-
-        before_count = before_end_index - before_start_index
-        after_count = after_end_index - after_start_index
-
-        if (
-            before_count < minimum_track_fixes
-            or after_count < minimum_track_fixes
-        ):
-            return None
-        
-        before_median_x = np.median(
-            x[before_start_index:before_end_index]
-        )
-
-        before_median_y = np.median(
-            y[before_start_index:before_end_index]
-        )
-
-        after_median_x = np.median(
-            x[after_start_index:after_end_index]
-        )
-
-        after_median_y = np.median(
-            y[after_start_index:after_end_index]
-        )
 
 
+def _windowed_median_xy(
+        x: np.ndarray,
+        y: np.ndarray,
+        lo: np.ndarray,
+        hi: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Median of x[lo:hi] and y[lo:hi] for many windows at once.
 
-        before_bin_distance = np.sqrt((before_median_x - cx) ** 2 + (before_median_y - cy) ** 2)
-        after_bin_distance = np.sqrt((after_median_x - cx) ** 2 + (after_median_y - cy) ** 2)
-
-        before_distances[cow_id] = before_bin_distance
-        after_distances[cow_id] = after_bin_distance
-
-    if before_distances[cow_1] < before_distances[cow_2] and after_distances[cow_1] > after_distances[cow_2]:
-        reactor = cow_1
-        actor = cow_2
-    elif before_distances[cow_1] > before_distances[cow_2] and after_distances[cow_1] < after_distances[cow_2]:
-        reactor = cow_2
-        actor = cow_1
-    else:
-        return None
-
-    reactor_change = after_distances[reactor] - before_distances[reactor]
-    actor_change = after_distances[actor] - before_distances[actor]
-    reactor_before = before_distances[reactor]
-    actor_after = after_distances[actor]
-
-    if (
-        reactor_before <= max_bin_distance
-        and actor_after <= max_bin_distance
-        and reactor_change >= minimum_distance_change
-        and actor_change <= -minimum_distance_change
-    ):
-        return reactor, actor
-
-    return None
-
-
-
-def detect_bin_interactions_by_bin_v2(position_data: pd.DataFrame, 
-                                   cow_positions: dict[str, pd.DataFrame],
-                                   bin_statistics: pd.DataFrame, 
-                                   bin: int, 
-                                   max_bin_interaction_distance: float=2.0, 
-                                   bout_interval: int=20, 
-                                   cooldown: int=30,
-                                   require_exchange: bool=True,
-                                   exchange_window: float=23.0,
-                                   max_bin_distance: float=1.0,
-                                   minimum_distance_change: float=0.5,
-                                   minimum_track_fixes: int=2) -> pd.DataFrame:
-    """Detect feeding-bin displacement (replacement) events from raw position data.
-
-    For a given feeding bin, scans all position fixes near the bin and identifies
-    moments where one cow is immediately followed by a different cow — a proxy
-    for a social displacement / replacement event.
-
-    Parameters
-    ----------
-    data:
-        Processed dataset; must contain a ``'positions'`` DataFrame with columns
-        ``IDs``, ``Time``, ``x``, ``y``, and ``datetime``.
-    bin_statistics:
-        DataFrame produced by ``calculate_bin_position_statistics`` that contains
-        at least ``bin``, ``centroid_x``, and ``centroid_y`` columns.
-    bin:
-        The bin number to analyse.
-    max_bin_distance:
-        Maximum Euclidean distance (metres) from the bin centroid for a position
-        fix to be considered "at the bin".  Default is 1.0 m.
-    replacement_criterion:
-        Maximum number of seconds allowed between two consecutive fixes by
-        *different* cows for the transition to count as a replacement event.
-        Default is 26 s.
-    require_exchange:
-        Require the candidate cows to exchange their position relative to the
-        bin: one cow becomes farther away while the other becomes closer.
-    exchange_window:
-        Number of seconds before and after the candidate timestamp used to
-        compare each cow's distance to the bin.
-    minimum_distance_change:
-        Minimum absolute change in mean bin distance on either side of the
-        candidate timestamp.
-    minimum_track_fixes:
-        Minimum number of position fixes for each cow before and after the
-        candidate timestamp.
-
-    Returns
-    -------
-    pd.DataFrame
-        One row per detected replacement event with columns matching
-        ``data['replacements']``:
-
-        - ``reactor_cow``  – cow that was present first (displaced)
-        - ``bin``          – bin number (int32)
-        - ``time``         – datetime of the first fix (datetime64[us, UTC])
-        - ``actor_cow``    – cow that arrived next (displacer)
-        - ``bout_interval``– elapsed seconds between the two fixes (float64)
+    Windows are grouped by their length, so each group becomes one 2-D array
+    (via a strided view, only the selected rows are copied) and one
+    np.median call. Every window must satisfy hi > lo.
     """
+    counts = hi - lo
+    med_x = np.empty(len(lo), dtype=float)
+    med_y = np.empty(len(lo), dtype=float)
 
-    # --- 1. Get bin centroid and filter to positions within max_bin_distance ---
-    bin_row = bin_statistics.loc[bin_statistics['bin'] == bin]
-    if bin_row.empty or pd.isna(bin_row.iloc[0]['centroid_x']) or pd.isna(bin_row.iloc[0]['centroid_y']):
-        return pd.DataFrame(columns=['repl_id', 'reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval'])
+    for c in np.unique(counts):
+        c = int(c)
+        sel = np.flatnonzero(counts == c)
+        starts = lo[sel]
+        med_x[sel] = np.median(sliding_window_view(x, c)[starts], axis=1)
+        med_y[sel] = np.median(sliding_window_view(y, c)[starts], axis=1)
 
-    cx = float(bin_row.iloc[0]['centroid_x'])
-    cy = float(bin_row.iloc[0]['centroid_y'])
+    return med_x, med_y
 
-    x = position_data['x'].to_numpy()
-    y = position_data['y'].to_numpy()
 
-    dist_squared = (x - cx)**2 + (y - cy)**2
-
-    nearby = position_data.loc[
-        dist_squared <= max_bin_interaction_distance**2
-    ]
-
-    if nearby.empty:
-        return pd.DataFrame(columns=['repl_id', 'reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval'])
-
-    nearby_times = nearby['Time'].to_numpy()
-    nearby_ids = nearby['IDs'].to_numpy()
-    nearby_datetimes = nearby['datetime'].to_numpy()
-
-    # --- 3-5. Scan for replacement events with pair-specific cooldown ---
-    bin_interactions = []
-    cooldown_until = {}  # Tracks cooldown separately for each cow pair
-
-    
-
-    i = 0
-
-    while i < len(nearby) - 1:
-        time = float(nearby_times[i])
-        datetime = nearby_datetimes[i]
-
-        #If there is only one cow close to the bin at that timepoint, skip to the next one
-        if time != float(nearby_times[i+1]):
-            i += 1
-            continue
-
-        cows = []
-        while (i < len(nearby) and float(nearby_times[i]) == time):
-            cow_i = str(nearby_ids[i])
-            cows.append(cow_i)
-            i+=1
-
-        # Remove duplicates in case a cow has several fixes on the same timestamp. Perserves the order
-        cows = list(dict.fromkeys(cows))
-
-        #Iterate through every pair of cows
-        for u in range(len(cows)):
-            for v in range(u+1, len(cows)):
-                cow_u = cows[u]
-                cow_v = cows[v]
-                cow_pair = tuple(sorted((cow_u, cow_v)))
-
-                # skip if this pair is still within its cooldown
-                if time < cooldown_until.get(cow_pair, -np.inf):
-                    continue
-
-                if require_exchange:
-                    roles = _exchange_roles_v2(
-                        cow_positions=cow_positions,
-                        cow_1=cow_u,
-                        cow_2=cow_v,
-                        cx=cx,
-                        cy=cy,
-                        event_time=time,
-                        bout_interval=bout_interval,
-                        exchange_window=exchange_window,
-                        max_bin_distance=max_bin_distance,
-                        minimum_distance_change=minimum_distance_change,
-                        minimum_track_fixes=minimum_track_fixes,
-                    )
-                    if roles is None:
-                        continue
-                    reactor, actor = roles
-                else:
-                    reactor = cow_u
-                    actor = cow_v
-
-                bin_interactions.append({
-                    'repl_id': '',
-                    'reactor_cow': reactor,
-                    'bin': bin,
-                    'time': datetime,
-                    'actor_cow': actor,
-                    'bout_interval': bout_interval,
-                })
-
-                # Apply 60-second cooldown only to this cow pair
-                cooldown_until[cow_pair] = time + cooldown
-
-    if not bin_interactions:
-        return pd.DataFrame(columns=['repl_id', 'reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval'])
-
-    result = pd.DataFrame(bin_interactions)
-    result['repl_id'] = result['repl_id'].astype('string')
-    result['bin'] = result['bin'].astype('int32')
-    result['bout_interval'] = result['bout_interval'].astype('float64')
-    result['time'] = pd.to_datetime(result['time'], utc=True).astype('datetime64[us, UTC]')
-    result['reactor_cow'] = result['reactor_cow'].astype('string')
-    result['actor_cow'] = result['actor_cow'].astype('string')
-
-    return result
-
-def detect_bin_interactions_v2(
-    positions: pd.DataFrame,
-    bin_statistics: pd.DataFrame,
-    bins: list[int] | range,
-    max_bin_interaction_distance: float = 2.0,
-    bout_interval: int = 20,
-    cooldown: int = 30,
-    require_exchange: bool = True,
-    exchange_window: float = 23.0,
-    max_bin_distance: float=1.0,
-    minimum_distance_change: float = 0.5,
-    minimum_track_fixes: int = 2,
+def detect_bin_interactions_new_optimized(
+        positions: pd.DataFrame,
+        bin_statistics: pd.DataFrame,
+        bins,
+        max_bin_interaction_distance: float = 2.0,
+        bout_interval: int = 20,
+        cooldown: int = 30,
+        require_exchange: bool = True,
+        exchange_window: float = 23.0,
+        max_bin_distance: float = 1.0,
+        minimum_distance_change: float = 0.5,
+        minimum_track_fixes: int = 2,
 ) -> pd.DataFrame:
-    """Detect feeding-bin displacement (replacement) events from raw position data.
-
-    For a given feeding bin, scans all position fixes near the bin and identifies
-    moments where one cow is immediately followed by a different cow — a proxy
-    for a social displacement / replacement event.
+    """Optimized detection of feeding-bin interactions (v2 exchange logic).
 
     Parameters
     ----------
-    data:
-        Processed dataset; must contain a ``'positions'`` DataFrame with columns
-        ``IDs``, ``Time``, ``x``, ``y``, and ``datetime``.
-    bin_statistics:
-        DataFrame produced by ``calculate_bin_position_statistics`` that contains
-        at least ``bin``, ``centroid_x``, and ``centroid_y`` columns.
-    bin:
-        The bin number to analyse.
+    max_bin_interaction_distance:
+        Radius (m) around the bin centroid within which fixes are considered
+        when looking for cows present at the same timestamp.
     max_bin_distance:
-        Maximum Euclidean distance (metres) from the bin centroid for a position
-        fix to be considered "at the bin".  Default is 1.0 m.
-    replacement_criterion:
-        Maximum number of seconds allowed between two consecutive fixes by
-        *different* cows for the transition to count as a replacement event.
-        Default is 26 s.
+        Used by the exchange check only: the reactor's median position before
+        and the actor's median position after the event must be within this
+        distance of the bin.
     require_exchange:
-        Require one cow to move farther from the bin and the other cow closer
-        over the exchange window.
-    exchange_window:
-        Number of seconds before and after a candidate used to compare bin
-        distances.
-    minimum_distance_change:
-        Minimum absolute mean-distance change required for both cows.
-    minimum_track_fixes:
-        Minimum number of position fixes before and after the candidate time
-        required for each cow.
+        Per cow, the median (x, y) position in the window before the event
+        [t - exchange_window, t] and after it
+        [t + bout_interval, t + bout_interval + exchange_window] is
+        compared by its distance to the bin. The reactor is closer before
+        and farther after; the actor is the reverse. Both must change by at
+        least ``minimum_distance_change`` and have at least
+        ``minimum_track_fixes`` fixes in each window.
 
     Returns
     -------
-    pd.DataFrame
-        One row per detected replacement event with columns matching
-        ``data['replacements']``:
-
-        - ``reactor_cow``  – cow that was present first (displaced)
-        - ``bin``          – bin number (int32)
-        - ``time``         – datetime of the first fix (datetime64[us, UTC])
-        - ``actor_cow``    – cow that arrived next (displacer)
-        - ``bout_interval``– elapsed seconds between the two fixes (float64)
+    DataFrame with columns repl_id, reactor_cow, bin, time, actor_cow,
+    bout_interval.
     """
 
-    position_data = positions.copy()
-    position_data['IDs'] = position_data['IDs'].astype(str)
-    position_data['Time'] = pd.to_numeric(position_data['Time'], errors='coerce')
-    position_data['datetime'] = pd.to_datetime(
-        position_data['datetime'],
-        utc=True,
-        errors='coerce',
+    # --------------------------------------------------
+    # 1. Clean and sort positions once (as in v2)
+    # --------------------------------------------------
+
+    data = positions[["IDs", "Time", "datetime", "x", "y"]].copy()
+    data["IDs"] = data["IDs"].astype(str)
+    data["Time"] = pd.to_numeric(data["Time"], errors="coerce")
+    data["datetime"] = pd.to_datetime(
+        data["datetime"], utc=True, errors="coerce"
     )
-    position_data = position_data.dropna(subset=['IDs', 'Time', 'datetime', 'x', 'y'])
-    position_data = position_data.sort_values(
-        ['Time'],
-        kind='stable',
-    )
+    data = data.dropna(subset=["IDs", "Time", "datetime", "x", "y"])
+    data = data.sort_values("Time", kind="stable")
 
-    cow_positions = {}
-    for cow_id, group in position_data.groupby('IDs', sort=False):
+    T = data["Time"].to_numpy(dtype=float)
+    X = data["x"].to_numpy()
+    Y = data["y"].to_numpy()
+    DT = data["datetime"].array
 
-        group = group
+    # Global integer cow codes
+    C, cow_names = pd.factorize(data["IDs"], sort=False)
+    n_cows = len(cow_names)
 
-        cow_positions[cow_id] = {
-            'times': group['Time'].astype('int64').to_numpy(),
-            'x': group['x'].to_numpy(),
-            'y': group['y'].to_numpy(),
-        } 
-    
+    # --------------------------------------------------
+    # 2. Spatial index (sorted x for binary search)
+    # --------------------------------------------------
 
-    bin_interactions = []
-    for bin in bins:
-        bin_interactions.append(
-            detect_bin_interactions_by_bin_v2(
-                position_data=position_data,
-                cow_positions=cow_positions,
-                bin_statistics=bin_statistics,
-                bin=bin,
-                max_bin_interaction_distance=max_bin_interaction_distance,
-                bout_interval=bout_interval,
-                cooldown=cooldown,
-                require_exchange=require_exchange,
-                exchange_window=exchange_window,
-                max_bin_distance=max_bin_distance,
-                minimum_distance_change=minimum_distance_change,
-                minimum_track_fixes=minimum_track_fixes,
-            )
-        )
+    x_order = np.argsort(X, kind="stable")
+    x_sorted = X[x_order]
 
-    if not bin_interactions:
-        return pd.DataFrame(columns=[
-            'repl_id',
-            'reactor_cow',
-            'bin',
-            'time',
-            'actor_cow',
-            'bout_interval'
-        ])
-    output = pd.concat(bin_interactions)
-    return output
-
-
-def _exchange_roles(
-    cow_tracks: dict[str, tuple[np.ndarray, np.ndarray]],
-    cow_1: str,
-    cow_2: str,
-    time: float,
-    bout_interval: float,
-    exchange_window: float,
-    minimum_distance_change: float,
-    minimum_track_fixes: int,
-) -> tuple[str, str] | None:
-    """Identify the departing and approaching cow in a candidate event."""
-    before_start = time - exchange_window
-    before_end = time
-    after_start = time + bout_interval
-    after_end = time + bout_interval + exchange_window
-
-    distance_changes: dict[str, float] = {}
-    before_distances: dict[str, float] = {}
-
-    for cow_id in (cow_1, cow_2):
-        track = cow_tracks.get(cow_id)
-        if track is None:
-            return None
-
-        track_times, distance_prefix = track
-
-        before_left = int(np.searchsorted(track_times, before_start, side='left'))
-        before_right = int(np.searchsorted(track_times, before_end, side='right'))
-        after_left = int(np.searchsorted(track_times, after_start, side='left'))
-        after_right = int(np.searchsorted(track_times, after_end, side='right')) 
-
-        before_count = before_right - before_left
-        after_count = after_right - after_left
-        if (
-            before_count < minimum_track_fixes
-            or after_count < minimum_track_fixes
-        ):
-            return None
-
-        before_sum = distance_prefix[before_right] - distance_prefix[before_left]
-        after_sum = distance_prefix[after_right] - distance_prefix[after_left]
-        before_mean = float(before_sum / before_count)
-        after_mean = float(after_sum / after_count)
-        distance_changes[cow_id] = after_mean - before_mean
-        before_distances[cow_id] = before_mean
-
-    cow_1_before = before_distances[cow_1]
-    cow_2_before = before_distances[cow_2]
-
-    if cow_1_before <= cow_2_before:
-        reactor = cow_1
-        actor = cow_2
-    else:
-        reactor = cow_2
-        actor = cow_1
-
-    reactor_change = distance_changes[reactor]
-    actor_change = distance_changes[actor]
-
-    if (
-        reactor_change >= minimum_distance_change
-        and actor_change <= -minimum_distance_change
-    ):
-        return reactor, actor
-
-    return None
-
-
-def detect_bin_interactions_by_bin(positions: pd.DataFrame, 
-                                   bin_statistics: pd.DataFrame, 
-                                   bin: int, max_bin_distance: float=1.0, 
-                                   bout_interval: int=20, 
-                                   cooldown: int=30,
-                                   require_exchange: bool=True,
-                                   exchange_window: float=23.0,
-                                   minimum_distance_change: float=0.5,
-                                   minimum_track_fixes: int=2) -> pd.DataFrame:
-    """Detect feeding-bin displacement (replacement) events from raw position data.
-
-    For a given feeding bin, scans all position fixes near the bin and identifies
-    moments where one cow is immediately followed by a different cow — a proxy
-    for a social displacement / replacement event.
-
-    Parameters
-    ----------
-    data:
-        Processed dataset; must contain a ``'positions'`` DataFrame with columns
-        ``IDs``, ``Time``, ``x``, ``y``, and ``datetime``.
-    bin_statistics:
-        DataFrame produced by ``calculate_bin_position_statistics`` that contains
-        at least ``bin``, ``centroid_x``, and ``centroid_y`` columns.
-    bin:
-        The bin number to analyse.
-    max_bin_distance:
-        Maximum Euclidean distance (metres) from the bin centroid for a position
-        fix to be considered "at the bin".  Default is 1.0 m.
-    replacement_criterion:
-        Maximum number of seconds allowed between two consecutive fixes by
-        *different* cows for the transition to count as a replacement event.
-        Default is 26 s.
-    require_exchange:
-        Require the candidate cows to exchange their position relative to the
-        bin: one cow becomes farther away while the other becomes closer.
-    exchange_window:
-        Number of seconds before and after the candidate timestamp used to
-        compare each cow's distance to the bin.
-    minimum_distance_change:
-        Minimum absolute change in mean bin distance on either side of the
-        candidate timestamp.
-    minimum_track_fixes:
-        Minimum number of position fixes for each cow before and after the
-        candidate timestamp.
-
-    Returns
-    -------
-    pd.DataFrame
-        One row per detected replacement event with columns matching
-        ``data['replacements']``:
-
-        - ``reactor_cow``  – cow that was present first (displaced)
-        - ``bin``          – bin number (int32)
-        - ``time``         – datetime of the first fix (datetime64[us, UTC])
-        - ``actor_cow``    – cow that arrived next (displacer)
-        - ``bout_interval``– elapsed seconds between the two fixes (float64)
-    """
-
-    # --- 1. Get bin centroid and filter to positions within max_bin_distance ---
-    bin_row = bin_statistics.loc[bin_statistics['bin'] == bin]
-    if bin_row.empty or pd.isna(bin_row.iloc[0]['centroid_x']):
-        return pd.DataFrame(columns=['reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval'])
-
-    cx = float(bin_row.iloc[0]['centroid_x'])
-    cy = float(bin_row.iloc[0]['centroid_y'])
-
-    dist = np.sqrt((positions['x'] - cx) ** 2 + (positions['y'] - cy) ** 2)
-    nearby = positions.loc[dist <= max_bin_distance].copy()
-
-    if nearby.empty:
-        return pd.DataFrame(columns=['reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval'])
-
-    # --- 2. Sort by time ---
-    nearby = nearby.sort_values('Time').reset_index(drop=True)
-    # --- 3-5. Scan for replacement events with pair-specific cooldown ---
-    bin_interactions = []
-    cooldown_until = {}  # Tracks cooldown separately for each cow pair
-    position_data = positions.copy()
-    position_data['IDs'] = position_data['IDs'].astype(str)
-    position_data['Time'] = pd.to_numeric(position_data['Time'], errors='coerce')
-    position_data['datetime'] = pd.to_datetime(
-        position_data['datetime'],
-        utc=True,
-        errors='coerce',
-    )
-    position_data = position_data.dropna(
-        subset=['IDs', 'Time', 'datetime', 'x', 'y']
+    eps = (
+        np.finfo(X.dtype).eps
+        if np.issubdtype(X.dtype, np.floating)
+        else np.finfo(float).eps
     )
 
-    position_data['bin_distance'] = np.sqrt(
-        (position_data['x'] - cx) ** 2
-        + (position_data['y'] - cy) ** 2
-    )
+    # --------------------------------------------------
+    # 3. Per-cow tracks (sorted by time), built once
+    # --------------------------------------------------
 
-    cow_tracks: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    tracks = [None] * n_cows
+
     if require_exchange:
-        for cow_id, cow_positions in position_data.groupby('IDs', sort=False):
-            cow_positions = cow_positions.sort_values('Time')
-            track_times = cow_positions['Time'].to_numpy(dtype=float)
-            track_distances = cow_positions['bin_distance'].to_numpy(dtype=float)
-            prefix = np.empty(len(track_distances) + 1, dtype=float)
-            prefix[0] = 0.0
-            np.cumsum(track_distances, out=prefix[1:])
-            cow_tracks[str(cow_id)] = (track_times, prefix)
+        cow_order = np.argsort(C, kind="stable")  # keeps time order per cow
+        sorted_c = C[cow_order]
+        starts = np.searchsorted(sorted_c, np.arange(n_cows), side="left")
+        ends = np.searchsorted(sorted_c, np.arange(n_cows), side="right")
 
-    i = 0
+        for k in range(n_cows):
+            sel = cow_order[starts[k]:ends[k]]
+            tracks[k] = (T[sel], X[sel], Y[sel])
 
-    while i < len(nearby) - 1:
-        time = float(nearby.at[i, 'Time'])
-        datetime = nearby.at[i, 'datetime']
+    need_fixes = max(int(minimum_track_fixes), 1)
 
-        #If there is only one cow close to the bin at that timepoint, skip to the next one
-        if time != float(nearby.at[i + 1, 'Time']):
-            i += 1
+    rows = []
+
+    # --------------------------------------------------
+    # 4. Iterate through feeding bins
+    # --------------------------------------------------
+
+    for bin_id in bins:
+
+        bin_row = bin_statistics.loc[bin_statistics["bin"] == bin_id]
+
+        if bin_row.empty:
             continue
 
-        cows = []
-        while (i < len(nearby) and float(nearby.at[i, 'Time']) == time):
-            cow_i = str(nearby.at[i, 'IDs'])
-            cows.append(cow_i)
-            i+=1
+        cx = float(bin_row.iloc[0]["centroid_x"])
+        cy = float(bin_row.iloc[0]["centroid_y"])
 
-        #Iterate through every pair of cows
-        for u in range(len(cows)):
-            for v in range(u+1, len(cows)):
-                cow_u = cows[u]
-                cow_v = cows[v]
-                cow_pair = tuple(sorted((cow_u, cow_v)))
+        if not np.isfinite([cx, cy]).all():
+            continue
 
-                # skip if this pair is still within its cooldown
-                if time < cooldown_until.get(cow_pair, -np.inf):
-                    continue
+        if max_bin_interaction_distance < 0:
+            continue
 
-                if require_exchange:
-                    roles = _exchange_roles(
-                        cow_tracks=cow_tracks,
-                        cow_1=cow_u,
-                        cow_2=cow_v,
-                        time=time,
-                        bout_interval=bout_interval,
-                        exchange_window=exchange_window,
-                        minimum_distance_change=minimum_distance_change,
-                        minimum_track_fixes=minimum_track_fixes,
-                    )
-                    if roles is None:
-                        continue
-                    reactor, actor = roles
-                else:
-                    reactor = cow_u
-                    actor = cow_v
+        # ----------------------------------------------
+        # 5. Spatial binary search + exact circle test
+        # ----------------------------------------------
 
-                bin_interactions.append({
-                    'repl_id': '',
-                    'reactor_cow': reactor,
-                    'bin': bin,
-                    'time': datetime,
-                    'actor_cow': actor,
-                    'bout_interval': bout_interval,
-                })
+        padding = 8 * eps * max(1.0, abs(cx), max_bin_interaction_distance)
 
-                # Apply 60-second cooldown only to this cow pair
-                cooldown_until[cow_pair] = time + cooldown
-
-    if not bin_interactions:
-        return pd.DataFrame(columns=['repl_id', 'reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval'])
-
-    result = pd.DataFrame(bin_interactions)
-    result['repl_id'] = result['repl_id'].astype('string')
-    result['bin'] = result['bin'].astype('int32')
-    result['bout_interval'] = result['bout_interval'].astype('float64')
-    result['time'] = pd.to_datetime(result['time'], utc=True).astype('datetime64[us, UTC]')
-    result['reactor_cow'] = result['reactor_cow'].astype('string')
-    result['actor_cow'] = result['actor_cow'].astype('string')
-
-    return result
-
-def detect_bin_interactions(
-    positions: pd.DataFrame,
-    bin_statistics: pd.DataFrame,
-    bins: list[int] | range,
-    max_bin_distance: float = 1.0,
-    bout_interval: int = 20,
-    cooldown: int = 30,
-    require_exchange: bool = True,
-    exchange_window: float = 23.0,
-    minimum_distance_change: float = 0.5,
-    minimum_track_fixes: int = 2,
-) -> pd.DataFrame:
-    """Detect feeding-bin displacement (replacement) events from raw position data.
-
-    For a given feeding bin, scans all position fixes near the bin and identifies
-    moments where one cow is immediately followed by a different cow — a proxy
-    for a social displacement / replacement event.
-
-    Parameters
-    ----------
-    data:
-        Processed dataset; must contain a ``'positions'`` DataFrame with columns
-        ``IDs``, ``Time``, ``x``, ``y``, and ``datetime``.
-    bin_statistics:
-        DataFrame produced by ``calculate_bin_position_statistics`` that contains
-        at least ``bin``, ``centroid_x``, and ``centroid_y`` columns.
-    bin:
-        The bin number to analyse.
-    max_bin_distance:
-        Maximum Euclidean distance (metres) from the bin centroid for a position
-        fix to be considered "at the bin".  Default is 1.0 m.
-    replacement_criterion:
-        Maximum number of seconds allowed between two consecutive fixes by
-        *different* cows for the transition to count as a replacement event.
-        Default is 26 s.
-    require_exchange:
-        Require one cow to move farther from the bin and the other cow closer
-        over the exchange window.
-    exchange_window:
-        Number of seconds before and after a candidate used to compare bin
-        distances.
-    minimum_distance_change:
-        Minimum absolute mean-distance change required for both cows.
-    minimum_track_fixes:
-        Minimum number of position fixes before and after the candidate time
-        required for each cow.
-
-    Returns
-    -------
-    pd.DataFrame
-        One row per detected replacement event with columns matching
-        ``data['replacements']``:
-
-        - ``reactor_cow``  – cow that was present first (displaced)
-        - ``bin``          – bin number (int32)
-        - ``time``         – datetime of the first fix (datetime64[us, UTC])
-        - ``actor_cow``    – cow that arrived next (displacer)
-        - ``bout_interval``– elapsed seconds between the two fixes (float64)
-    """
-
-    bin_interactions = []
-    for bin in bins:
-        bin_interactions.append(
-            detect_bin_interactions_by_bin(
-                positions,
-                bin_statistics,
-                bin,
-                max_bin_distance,
-                bout_interval,
-                cooldown,
-                require_exchange,
-                exchange_window,
-                minimum_distance_change,
-                minimum_track_fixes,
-            )
+        lo = np.searchsorted(
+            x_sorted, cx - max_bin_interaction_distance - padding,
+            side="left",
+        )
+        hi = np.searchsorted(
+            x_sorted, cx + max_bin_interaction_distance + padding,
+            side="right",
         )
 
-    output = pd.concat(bin_interactions)
-    return output
+        indices = x_order[lo:hi]
+
+        dist_sq = (X[indices] - cx) ** 2 + (Y[indices] - cy) ** 2
+        indices = indices[dist_sq <= max_bin_interaction_distance ** 2]
+
+        # Data is already time-sorted, so sorting the indices restores
+        # (time, original order) ordering
+        indices = np.sort(indices)
+
+        if len(indices) < 2:
+            continue
+
+        # ----------------------------------------------
+        # 6. Drop duplicate (timestamp, cow) fixes,
+        #    keeping the first occurrence (as v2 does)
+        # ----------------------------------------------
+
+        times = T[indices]
+        gid = np.r_[0, np.cumsum(times[1:] != times[:-1])].astype(np.int64)
+        key = gid * n_cows + C[indices]
+
+        _, first = np.unique(key, return_index=True)
+
+        if len(first) < len(indices):
+            first.sort()
+            indices = indices[first]
+            times = times[first]
+
+        codes = C[indices]
+        datetimes = DT[indices]
+
+        # ----------------------------------------------
+        # 7. Simultaneous observations
+        # ----------------------------------------------
+
+        boundaries = np.r_[
+            0,
+            np.flatnonzero(times[1:] != times[:-1]) + 1,
+            len(times),
+        ]
+
+        starts_all = boundaries[:-1]
+        sizes_all = np.diff(boundaries)
+
+        multiple = sizes_all >= 2
+
+        if not multiple.any():
+            continue
+
+        starts = starts_all[multiple]
+        sizes = sizes_all[multiple]
+
+        counts = sizes * (sizes - 1) // 2
+        offsets = np.r_[0, np.cumsum(counts)]
+        n_candidates = int(offsets[-1])
+
+        # ----------------------------------------------
+        # 8. Vectorized candidate pair construction
+        # ----------------------------------------------
+
+        left = np.empty(n_candidates, dtype=np.intp)
+        right = np.empty_like(left)
+        anchors = np.empty_like(left)
+
+        for size in np.unique(sizes):
+            selected = sizes == size
+            a, b = np.triu_indices(int(size), k=1)
+
+            destination = offsets[:-1][selected, None] + np.arange(len(a))
+            base = starts[selected, None]
+
+            left[destination] = base + a
+            right[destination] = base + b
+            anchors[destination] = base
+
+        cow_u = codes[left]
+        cow_v = codes[right]
+        candidate_times = times[anchors]
+
+        # ----------------------------------------------
+        # 9. Vectorized exchange evaluation (v2 logic)
+        # ----------------------------------------------
+        # After de-duplication every (cow, timestamp) is exactly one row,
+        # so before/after bin distances are computed once per row and then
+        # looked up for every pair that row takes part in.
+
+        if require_exchange:
+
+            n_rows = len(times)
+            before = np.full(n_rows, np.nan)
+            after = np.full(n_rows, np.nan)
+
+            in_multi = np.repeat(multiple, sizes_all)
+            eval_rows = np.flatnonzero(in_multi)
+
+            order = eval_rows[np.argsort(codes[eval_rows], kind="stable")]
+            sorted_codes = codes[order]
+
+            cow_bounds = np.r_[
+                0,
+                np.flatnonzero(sorted_codes[1:] != sorted_codes[:-1]) + 1,
+                len(order),
+            ]
+
+            for s, e in zip(cow_bounds[:-1], cow_bounds[1:]):
+
+                j = order[s:e]
+                track_times, track_x, track_y = tracks[codes[j[0]]]
+                t = times[j]
+
+                bl = np.searchsorted(
+                    track_times, t - exchange_window, side="left")
+                br = np.searchsorted(track_times, t, side="right")
+                al = np.searchsorted(
+                    track_times, t + bout_interval, side="left")
+                ar = np.searchsorted(
+                    track_times, t + bout_interval + exchange_window,
+                    side="right",
+                )
+
+                valid = (
+                    ((br - bl) >= need_fixes)
+                    & ((ar - al) >= need_fixes)
+                )
+
+                if not valid.any():
+                    continue
+
+                jv = j[valid]
+
+                mxb, myb = _windowed_median_xy(
+                    track_x, track_y, bl[valid], br[valid])
+                mxa, mya = _windowed_median_xy(
+                    track_x, track_y, al[valid], ar[valid])
+
+                before[jv] = np.sqrt((mxb - cx) ** 2 + (myb - cy) ** 2)
+                after[jv] = np.sqrt((mxa - cx) ** 2 + (mya - cy) ** 2)
+
+            b_u, b_v = before[left], before[right]
+            a_u, a_v = after[left], after[right]
+
+            # Reactor: closer before and farther after (strict, as in v2).
+            # NaNs (too few fixes) fail every comparison -> rejected.
+            u_is_reactor = (b_u < b_v) & (a_u > a_v)
+            v_is_reactor = (b_u > b_v) & (a_u < a_v)
+
+            reactor = np.where(u_is_reactor, cow_u, cow_v)
+            actor = np.where(u_is_reactor, cow_v, cow_u)
+
+            reactor_before = np.where(u_is_reactor, b_u, b_v)
+            reactor_after = np.where(u_is_reactor, a_u, a_v)
+            actor_before = np.where(u_is_reactor, b_v, b_u)
+            actor_after = np.where(u_is_reactor, a_v, a_u)
+
+            accepted = np.flatnonzero(
+                (u_is_reactor | v_is_reactor)
+                & (reactor_before <= max_bin_distance)
+                & (actor_after <= max_bin_distance)
+                & ((reactor_after - reactor_before)
+                   >= minimum_distance_change)
+                & ((actor_after - actor_before)
+                   <= -minimum_distance_change)
+            )
+
+        else:
+
+            reactor = cow_u
+            actor = cow_v
+            accepted = range(n_candidates)
+
+        # ----------------------------------------------
+        # 10. Sequential per-pair cooldown
+        # ----------------------------------------------
+
+        cooldown_until = {}
+
+        for i in accepted:
+
+            pair = (
+                min(cow_u[i], cow_v[i]),
+                max(cow_u[i], cow_v[i]),
+            )
+
+            time = candidate_times[i]
+
+            if time < cooldown_until.get(pair, -np.inf):
+                continue
+
+            rows.append((
+                "",
+                str(cow_names[reactor[i]]),
+                bin_id,
+                datetimes[anchors[i]],
+                str(cow_names[actor[i]]),
+                bout_interval,
+            ))
+
+            cooldown_until[pair] = time + cooldown
+
+    # --------------------------------------------------
+    # 11. Final DataFrame
+    # --------------------------------------------------
+
+    result = pd.DataFrame(
+        rows,
+        columns=[
+            "repl_id", "reactor_cow", "bin", "time",
+            "actor_cow", "bout_interval",
+        ],
+    )
+
+    result = result.astype({
+        "repl_id": "string",
+        "reactor_cow": "string",
+        "actor_cow": "string",
+        "bin": "int32",
+        "bout_interval": "float64",
+    })
+
+    result["time"] = pd.to_datetime(
+        result["time"], utc=True
+    ).astype("datetime64[us, UTC]")
+
+    return result
     
 
 def validate_bin_interactions(
@@ -894,7 +569,7 @@ def check_bin_interactions(
     return detected_count / len(replacements)
 
 
-def detect_bin_interactions_optimized_v2(
+def detect_bin_interactions_old_optimized(
         positions: pd.DataFrame,
         bin_statistics: pd.DataFrame,
         bins,
@@ -1433,3 +1108,4 @@ def detect_bin_interactions_optimized_v2(
     ).astype("datetime64[us, UTC]")
 
     return result
+
