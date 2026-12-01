@@ -82,7 +82,7 @@ from pyMoove.evaluation import (
 
 Other functionality is organized into modules, including `pyMoove.io`, `pyMoove.cleaning`, `pyMoove.calculations`, `pyMoove.statistics`, `pyMoove.interaction_detection`, and `pyMoove.plotting`.
 
-For a notebook-based walkthrough, see [`example.ipynb`](./example.ipynb).
+For a notebook-based walkthrough, see [`example.ipynb`](https://nbviewer.org/github/khaloscar/pyMoove/blob/main/example.ipynb).
 
 ## Development
 
