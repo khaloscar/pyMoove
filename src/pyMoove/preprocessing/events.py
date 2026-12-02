@@ -5,10 +5,6 @@ import pandas as pd
 import pyMoove.validation as mooveValidate
 
 
-#TODO: GOS event ID generation function should be included for consistency, 
-#TODO: Replacements dataframe is guaranteed to contain 'repl_id' column, 
-# therefore gos-events which is also replacements can be easily flagged or kept track of
-# or someting?
 _GOS_EVENT_COLUMNS = [
     "cow_1_id",
     "cow_2_id",
