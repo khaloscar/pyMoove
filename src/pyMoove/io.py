@@ -3,11 +3,14 @@ Simply load/save data, assumption is that the structure of data after cleaning/m
 
 Modularized and generalized workflow
 """
+from datetime import datetime
 import gzip
 import json
-import pandas as pd
 from pathlib import Path
+import re
 from typing import TypedDict
+
+import pandas as pd
 import pyMoove.preprocessing as moovePreprocess
 import pyMoove.validation as mooveValidate
 
@@ -103,7 +106,69 @@ def load_feeding_parquet(filePath: str | Path)->pd.DataFrame:
     return dataset
 
 
-def load_processed_dataset(dataFolderPath: str | Path)->datasetFull:
+def _processed_dataset_paths(
+    folder: Path,
+    date: str | None,
+) -> tuple[Path, Path, Path]:
+    positions_path = folder / "rtls_cleaned_anispace.parquet"
+
+    if date is not None:
+        if not re.fullmatch(r"\d{8}", date):
+            raise ValueError("date must use YYYYMMDD format, for example '20251010'")
+        try:
+            parsed_date = datetime.strptime(date, "%Y%m%d")
+        except ValueError as exc:
+            raise ValueError(
+                f"date is not a valid calendar date: {date!r}"
+            ) from exc
+
+        feed_date = parsed_date.strftime("%y%m%d")
+        feeding_path = folder / f"Feed_{feed_date}.parquet"
+        replacements_path = folder / f"feed_replacements_{date}.parquet"
+    else:
+        feeding_files = sorted(folder.glob("Feed_*.parquet"))
+        replacements_files = sorted(folder.glob("feed_replacements_*.parquet"))
+
+        if len(feeding_files) != 1 or len(replacements_files) != 1:
+            raise ValueError(
+                "Could not choose one processed dataset automatically. "
+                "Pass date='YYYYMMDD' when multiple or missing Feed_*.parquet "
+                "or feed_replacements_*.parquet files are present."
+            )
+
+        feeding_path = feeding_files[0]
+        replacements_path = replacements_files[0]
+        feed_match = re.fullmatch(r"Feed_(\d{6})", feeding_path.stem)
+        replacements_match = re.fullmatch(
+            r"feed_replacements_(\d{8})",
+            replacements_path.stem,
+        )
+        if feed_match is None or replacements_match is None:
+            raise ValueError(
+                "Processed filenames must use Feed_YYMMDD.parquet and "
+                "feed_replacements_YYYYMMDD.parquet."
+            )
+
+        feed_date = datetime.strptime(feed_match.group(1), "%y%m%d").strftime("%Y%m%d")
+        if feed_date != replacements_match.group(1):
+            raise ValueError(
+                "The feeding and replacement files have different dates: "
+                f"{feeding_path.name} and {replacements_path.name}."
+            )
+
+    required_paths = (positions_path, feeding_path, replacements_path)
+    missing_paths = [path for path in required_paths if not path.is_file()]
+    if missing_paths:
+        missing = ", ".join(str(path) for path in missing_paths)
+        raise FileNotFoundError(f"Required processed data file(s) not found: {missing}")
+
+    return required_paths
+
+
+def load_processed_dataset(
+    dataFolderPath: str | Path,
+    date: str | None = None,
+) -> datasetFull:
     """
     Load preprocessed positioning, feeding and replacement data.
 
@@ -113,6 +178,9 @@ def load_processed_dataset(dataFolderPath: str | Path)->datasetFull:
     ---------
     dataFolderPath: str or Path
         Directory where the data is located
+    date: str, optional
+        Dataset date in ``YYYYMMDD`` format. If omitted, the directory must
+        contain exactly one matching feeding/replacement file pair.
 
     Returns
     ---------
@@ -124,17 +192,14 @@ def load_processed_dataset(dataFolderPath: str | Path)->datasetFull:
     """
 
     folder = Path(dataFolderPath)
-
-    #NOTE: Hardcoded for now
-    #TODO: eventually fix hardcoding of filePaths
+    positions_path, feeding_path, replacements_path = _processed_dataset_paths(
+        folder,
+        date,
+    )
     dataset = {
-        "positions": load_positions_parquet(folder/"rtls_cleaned_anispace.parquet"),
-        "feeding": load_feeding_parquet(
-            folder / "Feed_251010.parquet"
-        ),
-        "replacements": load_replacements_parquet(
-            folder / "feed_replacements_20251010.parquet"
-        ),
+        "positions": load_positions_parquet(positions_path),
+        "feeding": load_feeding_parquet(feeding_path),
+        "replacements": load_replacements_parquet(replacements_path),
     }
 
     #TODO: Displaying memory is a useful metric, can all loading functions have this,
