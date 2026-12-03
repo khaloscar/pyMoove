@@ -177,7 +177,7 @@ def movement_features(event: Mapping[str, Any]) -> dict[str, float]:
     positions = _event_positions(event)
     times = _event_times(event, positions.shape[1])
     velocities = _event_velocities(event, positions.shape[1])
-    time_deltas = np.diff(times.asi8).astype(float) / 1_000_000_000
+    time_deltas = (times[1:] - times[:-1]).total_seconds().to_numpy()
     features: dict[str, float] = {}
 
     for cow_index, cow_name in enumerate(("cow_1", "cow_2")):
