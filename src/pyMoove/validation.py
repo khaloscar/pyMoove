@@ -7,6 +7,78 @@ import pandas as pd
 #NOTE: Can be added here for convenience.. ?
 
 
+# Required DataFrame columns
+# Centrialized definiton
+
+REPLACEMENT_COLUMNS = [
+    "repl_id",
+    "reactor_cow",
+    "bin",
+    "time",
+    "actor_cow",
+    "bout_interval",
+]
+
+GOS_EVENT_COLUMNS = [
+    "cow_1_id",
+    "cow_2_id",
+    "bin",
+    "timestamps",
+    "positions",
+    "velocities",
+]
+
+POSITION_COLUMNS = [
+    "NIDs",
+    "IDs",
+    "Time",
+    "x",
+    "y",
+    "Inter",
+    "velocity",
+    "datetime",
+]
+
+FEEDING_COLUMNS = [
+    "cow",
+    "bin",
+    "start_time",
+    "end_time",
+    "duration",
+    "intake",
+    "transponder",
+    "start_weight",
+    "end_weight",
+]
+
+BIN_STATS_COLUMNS = [
+    "bin",
+    "centroid_x",
+    "centroid_y",
+]
+
+REPLACEMENT_STATISTICS_COLUMNS = [
+    "repl_id",
+    "actor_cow",
+    "reactor_cow",
+    "bin",
+    "time",
+    "bout_interval",
+    "n_actor",
+    "n_reactor",
+    "n_matches",
+    "cow_min_m",
+    "cow_mean_m",
+    "cow_max_m",
+    "actor_bin_min_m",
+    "actor_bin_mean_m",
+    "actor_bin_max_m",
+    "reactor_bin_min_m",
+    "reactor_bin_mean_m",
+    "reactor_bin_max_m",
+]
+
+
 def _check_columns(df: pd.DataFrame, expected_columns: list[str], name: str)->None:
     """
     Verify that a given DataFrame contains at least the expected columns.
@@ -36,105 +108,37 @@ def _check_columns(df: pd.DataFrame, expected_columns: list[str], name: str)->No
 def check_replacement_dataframe_structure(df: pd.DataFrame)->None:
     """Verify that a DataFrame has the expected replacement event structure"""
 
-    expected_columns = [
-        "repl_id",
-        "reactor_cow", 
-        "bin",
-        "time",
-        "actor_cow",
-        "bout_interval"
-    ]
-
-    _check_columns(df, expected_columns, "Replacements")
+    _check_columns(df, REPLACEMENT_COLUMNS, "Replacements")
 
 
 def check_gos_event_dataframe_structure(df: pd.DataFrame)->None:
     """Verify that a DataFrame has the expected gos-event structure"""
 
-    expected_columns = [
-        "cow_1_id",
-        "cow_2_id",
-        "bin",
-        "timestamps",
-        "positions",
-        "velocities",
-    ]
-
-    _check_columns(df, expected_columns, "Gos-events")
+    _check_columns(df, GOS_EVENT_COLUMNS, "Gos-events")
 
 
 def check_positions_dataframe_structure(df: pd.DataFrame)->None:
     """Verify that a DataFrame has the expected positions structure"""
 
-    expected_columns = [
-        "NIDs",
-        "IDs",
-        "Time",
-        "x",
-        "y",
-        "Inter",
-        "velocity",
-        "datetime",
-    ]
-
-    _check_columns(df, expected_columns, "Positions")
+    _check_columns(df, POSITION_COLUMNS, "Positions")
 
 
 def check_feeding_dataframe_structure(df: pd.DataFrame) -> None:
     """Verify that a DataFrame has the expected feeding-data columns."""
 
-    expected_columns = [
-        "cow",
-        "bin",
-        "start_time",
-        "end_time",
-        "duration",
-        "intake",
-        "transponder",
-        "start_weight",
-        "end_weight",
-    ]
-
-    _check_columns(df, expected_columns, "Feeding")
+    _check_columns(df, FEEDING_COLUMNS, "Feeding")
 
 
 def check_bin_stats_dataframe_structure(df: pd.DataFrame) -> None:
     """Verify that a DataFrame has the expected feeding-bin statistics columns."""
 
-    expected_columns = [
-        "bin",
-        "centroid_x",
-        "centroid_y",
-    ]
-
-    _check_columns(df, expected_columns, "Bin statistics")
+    _check_columns(df, BIN_STATS_COLUMNS, "Bin statistics")
 
 
 def check_replacement_statistics_dataframe_structure(df: pd.DataFrame) -> None:
     """Verify that a DataFrame has the expected replacement-statistics columns."""
 
-    expected_columns = [
-        "repl_id",
-        "actor_cow",
-        "reactor_cow",
-        "bin",
-        "time",
-        "bout_interval",
-        "n_actor",
-        "n_reactor",
-        "n_matches",
-        "cow_min_m",
-        "cow_mean_m",
-        "cow_max_m",
-        "actor_bin_min_m",
-        "actor_bin_mean_m",
-        "actor_bin_max_m",
-        "reactor_bin_min_m",
-        "reactor_bin_mean_m",
-        "reactor_bin_max_m",
-    ]
-
-    _check_columns(df, expected_columns, "Replacement statistics")
+    _check_columns(df, REPLACEMENT_STATISTICS_COLUMNS, "Replacement statistics")
 
 
 def check_replacement_ids(replacements: pd.DataFrame)->None:

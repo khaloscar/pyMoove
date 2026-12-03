@@ -5,14 +5,15 @@ import pandas as pd
 import pyMoove.validation as mooveValidate
 
 
-_GOS_EVENT_COLUMNS = [
-    "cow_1_id",
-    "cow_2_id",
-    "bin",
-    "timestamps",
-    "positions",
-    "velocities",
-]
+#NOTE: definiton centralized to validation.py
+# _GOS_EVENT_COLUMNS = [
+#     "cow_1_id",
+#     "cow_2_id",
+#     "bin",
+#     "timestamps",
+#     "positions",
+#     "velocities",
+# ]
 
 #######################################################
 # Creation of gos-events
@@ -147,5 +148,5 @@ def build_gos_event_table(
             f"{unsynchronized_count}."
         )
 
-    event_table = pd.DataFrame.from_records(records, columns=_GOS_EVENT_COLUMNS)
+    event_table = pd.DataFrame.from_records(records, columns=mooveValidate.GOS_EVENT_COLUMNS)
     return event_table
