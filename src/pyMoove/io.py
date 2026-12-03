@@ -81,8 +81,6 @@ def load_feeding_parquet(filePath: str | Path)->pd.DataFrame:
 
     dataset = pd.read_parquet(filePath)
 
-    #NOTE: Perhaps more convenient to have this already performed from the scritps..
-    # Extract date from filename, e.g. Feed_251010.parquet
     date = pd.to_datetime(
         Path(filePath).stem.split("_")[-1],
         format="%y%m%d"
