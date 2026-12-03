@@ -49,7 +49,7 @@ def check_replacement_dataframe_structure(df: pd.DataFrame)->None:
 
 
 def check_gos_event_dataframe_structure(df: pd.DataFrame)->None:
-    """Verify that a DataFrame has the expected replacement event structure"""
+    """Verify that a DataFrame has the expected gos-event structure"""
 
     expected_columns = [
         "cow_1_id",

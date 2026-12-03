@@ -67,7 +67,6 @@ def calculate_bin_position_statistics(
     pos_subset = positions_df.loc[
         positions_df["IDs"].astype(str).isin(cows_at_bins)
     ].copy()
-    date_str = str(positions_df["datetime"].min().date())
 
     # Group positions by cow ID for fast lookups
     pos_by_cow = dict(tuple(pos_subset.groupby(pos_subset["IDs"].astype(str))))
@@ -97,16 +96,14 @@ def calculate_bin_position_statistics(
                 continue
             cow_pos = pos_by_cow[cow_id]
 
-            start_str = str(event["start_time"])
-            start_dt = pd.Timestamp(f"{date_str} {start_str}")
-            start_dt_utc = start_dt.tz_convert("UTC")
+            start_dt_utc = pd.to_datetime(event["start_time"], utc=True)
 
             if "duration" in event and pd.notna(event["duration"]):
-                end_dt_utc = start_dt_utc + pd.Timedelta(seconds=float(event["duration"]))
+                end_dt_utc = start_dt_utc + pd.Timedelta(
+                    seconds=float(event["duration"])
+                )
             else:
-                end_str = str(event["end_time"])
-                end_dt = pd.Timestamp(f"{date_str} {end_str}")
-                end_dt_utc = end_dt.tz_convert("UTC")
+                end_dt_utc = pd.to_datetime(event["end_time"], utc=True)
 
             pts = cow_pos.loc[cow_pos["datetime"].between(start_dt_utc, end_dt_utc)]
             if not pts.empty:
@@ -179,27 +176,12 @@ def get_bin_feeding_positions(
     cows_at_bin = set(bin_events["cow"].astype(str).unique())
     # Pre-filter positions by the set of cows who visited this bin for efficiency
     pos_subset = positions_df.loc[positions_df["IDs"].astype(str).isin(cows_at_bin)].copy()
-    date_str = str(positions_df["datetime"].min().date())
 
     collected = []
     for visit_idx, event in bin_events.iterrows():
         cow_id = str(event["cow"])
-        start_str = str(event["start_time"])
-        start_dt = pd.Timestamp(f"{date_str} {start_str}")
-        if start_dt.tzinfo is None:
-            print('Time zone assumed to be tz!!!!!______!!!!!!!!')
-            start_dt = start_dt.tz_localize(tz)
-        start_dt_utc = start_dt.tz_convert("UTC")
-
-        if "duration" in event and pd.notna(event["duration"]):
-            end_dt_utc = start_dt_utc + pd.Timedelta(seconds=float(event["duration"]))
-        else:
-            end_str = str(event["end_time"])
-            end_dt = pd.Timestamp(f"{date_str} {end_str}")
-            if end_dt.tzinfo is None:
-                print('Time zone assumed to be tz!!!!!______!!!!!!!!')
-                end_dt = end_dt.tz_localize(tz)
-            end_dt_utc = end_dt.tz_convert("UTC")
+        start_dt_utc = pd.to_datetime(event["start_time"], utc=True)
+        end_dt_utc = pd.to_datetime(event["end_time"], utc=True)
 
         fixes = pos_subset.loc[
             pos_subset["IDs"].astype(str).eq(cow_id)

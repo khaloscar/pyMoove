@@ -20,16 +20,13 @@ class datasetFull(TypedDict):
     feeding: pd.DataFrame
     replacements: pd.DataFrame
 
-#NOTE: Potential issue: 24h data-set may be fine to load completely into RAM, what if data-set spans several days or something? 
-#TODO: The loading of full datasets uses hardcoded filePaths, should be generalized once 
-#       a structure of the initial data has been agreed upon.
-
 
 #################################################################################
 ## Saving DataFrames functionality
 #################################################################################
 
 def save_dataframe_to_parquet(df: pd.DataFrame, filePath: str | Path)->None:
+    """Save any DataFrame to parquet, is no different from .to_parquet() as of now"""
 
     df.to_parquet(path=filePath)
 
@@ -202,8 +199,6 @@ def load_processed_dataset(
         "replacements": load_replacements_parquet(replacements_path),
     }
 
-    #TODO: Displaying memory is a useful metric, can all loading functions have this,
-    # can we generalize it and make the functionality public or something?
     print(f"\nLoaded dataset in folder: {folder}")
     tot_mb = 0;
     for name, df in dataset.items():
@@ -239,6 +234,56 @@ def load_bin_interactions_parquet(filePath: str | Path) -> pd.DataFrame:
 #################################################################################
 ## Raw Loading of data
 #################################################################################
+
+
+def _raw_dataset_paths(
+    folder: Path,
+    date: str | None,
+) -> tuple[Path, Path, Path, Path]:
+
+    if date is None:
+        rtls_folders = sorted(
+            path for path in folder.glob("RTLS *") if path.is_dir()
+        )
+
+        if len(rtls_folders) != 1:
+            raise ValueError(
+                "Could not choose one raw dataset automatically. "
+                "Pass date='YYYYMMDD' to select a dataset."
+            )
+
+        match = re.fullmatch(r"RTLS (\d{8})", rtls_folders[0].name)
+        if match is None:
+            raise ValueError("RTLS folder must use RTLS YYYYMMDD.")
+
+        date = match.group(1)
+
+    if not re.fullmatch(r"\d{8}", date):
+        raise ValueError("date must use YYYYMMDD format, for example '20251010'")
+
+    try:
+        datetime.strptime(date, "%Y%m%d")
+    except ValueError as exc:
+        raise ValueError(f"date is not a valid calendar date: {date!r}") from exc
+
+    positions_path = folder / f"RTLS {date}"
+    mapping_path = folder / f"Delpro taggar {date}.xlsx"
+    feeding_path = folder / f"Utfodring {date}.xlsx"
+    zones_path = folder / "zone_info.csv"
+
+    if not positions_path.is_dir():
+        raise NotADirectoryError(f"RTLS folder not found: {positions_path}")
+
+    required_files = (mapping_path, feeding_path, zones_path)
+    missing_paths = [path for path in required_files if not path.is_file()]
+
+    if missing_paths:
+        missing = ", ".join(str(path) for path in missing_paths)
+        raise FileNotFoundError(f"Required raw data file(s) not found: {missing}")
+
+    return positions_path, mapping_path, feeding_path, zones_path
+
+
 def load_raw_positions_file(filePath: str | Path) -> pd.DataFrame:
     """
     Load a compressed Pozyx JSON file into a DataFrame
@@ -301,18 +346,23 @@ def load_zone_info(filePath: str | Path, sep: str =";")->pd.DataFrame:
     return pd.read_csv(filePath, sep=sep)
 
 
-def load_raw_dataset(dataFolderPath: str | Path) -> dict[str, pd.DataFrame]:
+def load_raw_dataset(
+    dataFolderPath: str | Path,
+    date: str | None = None
+) -> dict[str, pd.DataFrame]:
     """Load the positioning, feeding, tag mapping and zone datasets."""
-    #NOTE: Hardcoded file and folder names based on initial data,
-    #TODO: eventually fix hardcoding of filePaths
 
-    dataFolderPath = Path(dataFolderPath)
+    folder = Path(dataFolderPath)
 
-    datasetDict = {
-        "positions": load_raw_positions_folder(dataFolderPath / "RTLS 20251010"),
-        "mapping": load_raw_delpro_tag_mapping(dataFolderPath / "Delpro taggar 20251010.xlsx"),
-        "feeding": load_raw_feeding_bin_visits(dataFolderPath / "Utfodring 20251010.xlsx"),
-        "zones": load_zone_info(dataFolderPath / "zone_info.csv"),
+    positions_path, mapping_path, feeding_path, zones_path = (
+        _raw_dataset_paths(folder, date)
+    )
+
+    dataset = {
+        "positions": load_raw_positions_folder(positions_path),
+        "mapping": load_raw_delpro_tag_mapping(mapping_path),
+        "feeding": load_raw_feeding_bin_visits(feeding_path),
+        "zones": load_zone_info(zones_path),
     }
 
-    return datasetDict
+    return dataset

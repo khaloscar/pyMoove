@@ -19,7 +19,6 @@ _GOS_EVENT_COLUMNS = [
 #######################################################
 
 
-#NOTE: This function for creating gos-events can be improved.
 def build_gos_event_table(
     replacements: pd.DataFrame,
     positions: pd.DataFrame,
@@ -30,7 +29,7 @@ def build_gos_event_table(
     """Construct GOS event records from replacement and position DataFrames.
 
     For each replacement event, extract the actor's and reactor's
-    position trajectories over the interval [time, time + bout_interval].
+    position trajectories over the interval [time - t_before, time + bout_interval + t_after].
 
     Only observations with matching timestamps for both cows are retained.
     Events without synchronized observations are skipped.
@@ -58,8 +57,6 @@ def build_gos_event_table(
     mooveValidate.check_replacement_dataframe_structure(replacements)
     mooveValidate.check_positions_dataframe_structure(positions)
 
-    #NOTE: How does this differ from the above, and why is this needed?
-    #grab the data and make sure it is in right format
     position_data = positions[["IDs", "datetime", "x", "y", "velocity"]].copy()
     position_data["IDs"] = position_data["IDs"].astype("string")
     position_data["datetime"] = pd.to_datetime(position_data["datetime"], utc=True, errors="raise")
@@ -68,24 +65,19 @@ def build_gos_event_table(
             position_data[column], errors="raise"
         )
 
-    #NOTE: Why is this useful ?
-    #checking no duplicates
     if position_data.duplicated(["IDs", "datetime"]).any():
         raise ValueError("positions must have at most one row per cow and timestamp")
 
-    #NOTE: Useful why?
-    #checking that all positions are finite
+   #checking that all positions are finite
     position_data = position_data.loc[
         np.isfinite(position_data[["x", "y"]]).all(axis=1)
     ]
 
-    #NOTE: Purpose here?
     cow_tracks = {
         str(cow_id): group.set_index("datetime")[["x", "y", "velocity"]].sort_index()
         for cow_id, group in position_data.groupby("IDs", sort=False)
     }
 
-    #NOTE: Why the utc thing what happens here?
     empty_track = pd.DataFrame(
         columns=["x", "y", "velocity"],
         index=pd.DatetimeIndex([], tz="UTC", name="datetime"),
@@ -125,8 +117,6 @@ def build_gos_event_table(
                 unsynchronized_count += 1
             continue
 
-        #NOTE: Why 'timestamps' and not 'time'? What is the difference really ? Is this not or is it
-        # consistent w/ how 'time'-column is defined inside replacements dataframe?
         records.append(
             {
                 "cow_1_id": actor_id,

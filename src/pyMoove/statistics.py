@@ -37,30 +37,7 @@ def inspect_dataframe(df: pd.DataFrame, name: str = "Dataset")->None:
     print(f"\n{'='*60}\n")
 
 
-def inspect_positions(df: pd.DataFrame, name: str = "Positions data")->None:
-    """
-    Columns for the final positions frame, after AniSpace interpolation and cleaning
-    Missing values:
-    NIDs          0
-    IDs           0
-    Time          0
-    x             0
-    y             0
-    Inter         0
-    velocity    226
-    datetime      0
-    dtype: int64
-    """
-
-
-    #TODO: ??
-    print(f"TODO: inspect_positions()")
-
-
-    return;
-
-
-def inspect_cow_statistict(ID: str, positions: pd.DataFrame, replacements: pd.DataFrame)->None:
+def inspect_cow_statistics(ID: str, positions: pd.DataFrame, replacements: pd.DataFrame)->None:
     """Inspect individual cow, how many times actor, which repl. events are it associated with? And so on"""
     """positions: ['NIDs', 'IDs', 'Time', 'x', 'y', 'Inter', 'velocity', 'datetime']"""
     """replacements: ['reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval']"""
@@ -231,7 +208,7 @@ def summarize_event_coverage(stats: pd.DataFrame)->None:
     Summarize and print positional data availability for replacement events.
 
     Requires the columns n_actor, n_reactor and n_matches from 
-    inspect_replacement_event_statistics()
+    compute_replacement_event_statistics()
 
     Events are defined as invalid when no synchronized positional data
     are available for both the reactor and the actor cow. Meaning, at least one pair of data is synchronized.
@@ -328,9 +305,15 @@ def statistics_box_plots(stats: pd.DataFrame, folder_path: Path):
     plt.show()
 
 
-def compute_bin_interaction_time_gaps(bin_interactions: pd.DataFrame) -> pd.DataFrame:
+def compute_bin_interaction_time_gaps(
+    bin_interactions: pd.DataFrame,
+    same_bin: bool = True,
+) -> pd.DataFrame:
+    """Compute time gaps between consecutive interactions of cow pairs."""
 
     events = bin_interactions.copy()
+
+    events["time"] = pd.to_datetime(events["time"], utc=True)
 
     pairs = np.sort(
         events[["actor_cow", "reactor_cow"]]
@@ -339,26 +322,25 @@ def compute_bin_interaction_time_gaps(bin_interactions: pd.DataFrame) -> pd.Data
         axis=1,
     )
 
-    events["cow_1"] = pairs[:,0]
-    events["cow_2"] = pairs[:,1]
+    events["cow_1"] = pairs[:, 0]
+    events["cow_2"] = pairs[:, 1]
 
-    groups = ["bin", "cow_1", "cow_2"]
+    groups = ["cow_1", "cow_2"]
+
+    if same_bin:
+        groups.insert(0, "bin")
+
     events = events.sort_values(groups + ["time"])
 
+    grouped = events.groupby(groups)
+
     events["time_gap_s"] = (
-        events.groupby(groups)["time"]
-        .diff()
-        .dt.total_seconds()
+        grouped["time"].diff().dt.total_seconds()
     )
 
-
-    events["previous_actor"] = (
-        events.groupby(groups)["actor_cow"].shift()
-    )
-
-    events["previous_reactor"] = (
-        events.groupby(groups)["reactor_cow"].shift()
-    )
+    events["previous_bin"] = grouped["bin"].shift()
+    events["previous_actor"] = grouped["actor_cow"].shift()
+    events["previous_reactor"] = grouped["reactor_cow"].shift()
 
     events["roles_reversed"] = (
         (events["actor_cow"] == events["previous_reactor"])
