@@ -1,4 +1,5 @@
 import pandas as pd
+import warnings
 
 #######################################################
 # Assigning ID's to Replacement events and Gos-events
@@ -22,7 +23,6 @@ def assign_replacement_id(replacements: pd.DataFrame)->pd.DataFrame:
 
     sortedTime = replacements.sort_values("time", kind="stable")
 
-    #NOTE: We should create consistent naming for the timestamp/datetime/time columns whenever possible
     dates = sortedTime["time"].dt.strftime("%Y%m%d")
     event_numbers = sortedTime.groupby(dates).cumcount()
     event_numbers = event_numbers.astype(str).str.zfill(5)
@@ -40,6 +40,8 @@ def assign_gos_id(gos_events: pd.DataFrame)->pd.DataFrame:
         Where XXXXX is the event in chronological order for that day
     """
 
+    warnings.warn("assign_gos_id() is deprecated. Incompatible with current GOS event dataframe strucutre")
+
     if "gos_id" in gos_events.columns:
         raise ValueError(
             "Gos-events already have column 'gos_id' "
@@ -48,7 +50,6 @@ def assign_gos_id(gos_events: pd.DataFrame)->pd.DataFrame:
 
     sortedTime = gos_events.sort_values("time", kind="stable")
 
-    #TODO: We should create consistent naming for the timestamp/datetime/time columns whenever possible.
     dates = sortedTime["timestamps"].dt.strftime("%Y%m%d")
     event_numbers = sortedTime.groupby(dates).cumcount()
     event_numbers = event_numbers.astype(str).str.zfill(5)
