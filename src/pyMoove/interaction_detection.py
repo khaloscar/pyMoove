@@ -89,22 +89,22 @@ def detect_bin_interactions(
     # 1. Clean and sort positions once (as in v2)
     # --------------------------------------------------
 
-    data = positions[["IDs", "Time", "datetime", "x", "y"]].copy()
-    data["IDs"] = data["IDs"].astype(str)
-    data["Time"] = pd.to_numeric(data["Time"], errors="coerce")
-    data["datetime"] = pd.to_datetime(
-        data["datetime"], utc=True, errors="coerce"
+    data = positions[["cow_id", "relative_time_s", "timestamp", "x", "y"]].copy()
+    data["cow_id"] = data["cow_id"].astype(str)
+    data["relative_time_s"] = pd.to_numeric(data["relative_time_s"], errors="coerce")
+    data["timestamp"] = pd.to_datetime(
+        data["timestamp"], utc=True, errors="coerce"
     )
-    data = data.dropna(subset=["IDs", "Time", "datetime", "x", "y"])
-    data = data.sort_values("Time", kind="stable")
+    data = data.dropna(subset=["cow_id", "relative_time_s", "timestamp", "x", "y"])
+    data = data.sort_values("relative_time_s", kind="stable")
 
-    T = data["Time"].to_numpy(dtype=float)
+    T = data["relative_time_s"].to_numpy(dtype=float)
     X = data["x"].to_numpy()
     Y = data["y"].to_numpy()
-    DT = data["datetime"].array
+    DT = data["timestamp"].array
 
     # Global integer cow codes
-    C, cow_names = pd.factorize(data["IDs"], sort=False)
+    C, cow_names = pd.factorize(data["cow_id"], sort=False)
     n_cows = len(cow_names)
 
     # --------------------------------------------------
@@ -373,21 +373,21 @@ def detect_bin_interactions(
     result = pd.DataFrame(
         rows,
         columns=[
-            "repl_id", "reactor_cow", "bin", "time",
-            "actor_cow", "bout_interval",
+            "repl_id", "reactor_cow_id", "bin", "timestamp",
+            "actor_cow_id", "bout_interval",
         ],
     )
 
     result = result.astype({
         "repl_id": "string",
-        "reactor_cow": "string",
-        "actor_cow": "string",
+        "reactor_cow_id": "string",
+        "actor_cow_id": "string",
         "bin": "int32",
         "bout_interval": "float64",
     })
 
-    result["time"] = pd.to_datetime(
-        result["time"], utc=True
+    result["timestamp"] = pd.to_datetime(
+        result["timestamp"], utc=True
     ).astype("datetime64[us, UTC]")
 
     return result
@@ -436,15 +436,15 @@ def validate_bin_interactions(
 
         # Then find detections involving the same two cows
         cow_match = (
-            (bin_events['reactor_cow'] == replacement['reactor_cow']) &
-            (bin_events['actor_cow'] == replacement['actor_cow'])
+            (bin_events['reactor_cow_id'] == replacement['reactor_cow_id']) &
+            (bin_events['actor_cow_id'] == replacement['actor_cow_id'])
         )
 
         matching_events = bin_events[cow_match]
 
         # Check time difference
         time_difference = (
-            matching_events['time'] - replacement['time']
+            matching_events['timestamp'] - replacement['timestamp']
         ).dt.total_seconds().abs()
 
         validated_events = matching_events[
@@ -514,22 +514,22 @@ def check_bin_interactions(
 
         # Then find detections involving the same two cows
         cow_match = (
-            (bin_events['reactor_cow'] == replacement['reactor_cow']) &
-            (bin_events['actor_cow'] == replacement['actor_cow'])
+            (bin_events['reactor_cow_id'] == replacement['reactor_cow_id']) &
+            (bin_events['actor_cow_id'] == replacement['actor_cow_id'])
         )
 
         matching_events = bin_events[cow_match]
 
         # Check time difference
         time_difference = (
-            matching_events['time'] - replacement['time']
+            matching_events['timestamp'] - replacement['timestamp']
         ).dt.total_seconds().abs()
 
         if (time_difference <= acceptance_interval).any():
             detected_count += 1
             detected_replacement_indices.append(i)
             if show_detections:
-                print(f'Detected replacement between {replacement['actor_cow']} and {replacement['reactor_cow']} at {replacement['time']}')
+                print(f'Detected replacement between {replacement['actor_cow_id']} and {replacement['reactor_cow_id']} at {replacement['timestamp']}')
 
 
     recall = detected_count / len(replacements)
@@ -641,36 +641,36 @@ def detect_bin_interactions_new(
     # 2. Clean and sort positions
     # --------------------------------------------------
 
-    data = positions[["IDs", "Time", "datetime", "x", "y"]].copy()
+    data = positions[["cow_id", "relative_time_s", "timestamp", "x", "y"]].copy()
 
-    data["IDs"] = data["IDs"].astype(str)
-    data["Time"] = pd.to_numeric(data["Time"], errors="coerce")
+    data["cow_id"] = data["cow_id"].astype(str)
+    data["relative_time_s"] = pd.to_numeric(data["relative_time_s"], errors="coerce")
     data["x"] = pd.to_numeric(data["x"], errors="coerce")
     data["y"] = pd.to_numeric(data["y"], errors="coerce")
 
-    data["datetime"] = pd.to_datetime(
-        data["datetime"], utc=True, errors="coerce"
+    data["timestamp"] = pd.to_datetime(
+        data["timestamp"], utc=True, errors="coerce"
     )
 
     data = data.dropna(
-        subset=["IDs", "Time", "datetime", "x", "y"]
+        subset=["cow_id", "relative_time_s", "timestamp", "x", "y"]
     )
 
-    data = data.sort_values("Time", kind="stable")
+    data = data.sort_values("relative_time_s", kind="stable")
 
     if data.empty:
         return pd.DataFrame(columns=[
-            "repl_id", "reactor_cow", "bin",
-            "time", "actor_cow", "bout_interval"
+            "repl_id", "reactor_cow_id", "bin",
+            "timestamp", "actor_cow_id", "bout_interval"
         ])
 
-    T = data["Time"].to_numpy(dtype=float)
+    T = data["relative_time_s"].to_numpy(dtype=float)
     X = data["x"].to_numpy(dtype=float)
     Y = data["y"].to_numpy(dtype=float)
-    DT = data["datetime"].array
+    DT = data["timestamp"].array
 
     # Global integer cow codes
-    C, cow_names = pd.factorize(data["IDs"], sort=False)
+    C, cow_names = pd.factorize(data["cow_id"], sort=False)
     n_cows = len(cow_names)
 
     # --------------------------------------------------
@@ -1164,24 +1164,24 @@ def detect_bin_interactions_new(
         rows,
         columns=[
             "repl_id",
-            "reactor_cow",
+            "reactor_cow_id",
             "bin",
-            "time",
-            "actor_cow",
+            "timestamp",
+            "actor_cow_id",
             "bout_interval",
         ],
     )
 
     result = result.astype({
         "repl_id": "string",
-        "reactor_cow": "string",
-        "actor_cow": "string",
+        "reactor_cow_id": "string",
+        "actor_cow_id": "string",
         "bin": "int32",
         "bout_interval": "float64",
     })
 
-    result["time"] = pd.to_datetime(
-        result["time"], utc=True
+    result["timestamp"] = pd.to_datetime(
+        result["timestamp"], utc=True
     ).astype("datetime64[us, UTC]")
 
     return result

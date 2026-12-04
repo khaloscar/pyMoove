@@ -146,7 +146,7 @@ def plot_replacement_example(
     """
     event = replacements.iloc[event_index]
 
-    event_time = pd.Timestamp(event["time"])
+    event_time = pd.Timestamp(event["timestamp"])
     if event_time.tzinfo is None:
         event_time = event_time.tz_localize("Europe/Stockholm")
     event_time = event_time.tz_convert("UTC")
@@ -154,15 +154,15 @@ def plot_replacement_example(
     event_end = event_time + pd.Timedelta(seconds=float(event["bout_interval"])) + pd.Timedelta(seconds=relative_end_time)
 
     cow_ids = {
-        "reactor": str(event["reactor_cow"]),
-        "actor": str(event["actor_cow"]),
+        "reactor": str(event["reactor_cow_id"]),
+        "actor": str(event["actor_cow_id"]),
     }
     cow_colors = {"reactor": "#2878B5", "actor": "#E07A1F"}
 
-    positions["IDs"] = positions["IDs"].astype(str)
+    positions["cow_id"] = positions["cow_id"].astype(str)
     local_positions = positions.loc[
-        positions["IDs"].isin(cow_ids.values())
-        & positions["datetime"].between(event_start, event_end)
+        positions["cow_id"].isin(cow_ids.values())
+        & positions["timestamp"].between(event_start, event_end)
     ]
 
     fig, ax = plt.subplots(figsize=(15, 7), constrained_layout=True)
@@ -202,8 +202,8 @@ def plot_replacement_example(
     cow_tracks = {}
     for role, cow_id in cow_ids.items():
         cow_positions = local_positions.loc[
-            local_positions["IDs"].eq(cow_id)
-        ].sort_values("datetime")
+            local_positions["cow_id"].eq(cow_id)
+        ].sort_values("timestamp")
         if cow_positions.empty:
             continue
         start_positions[role] = cow_positions.iloc[0]
@@ -298,7 +298,7 @@ def plot_replacement_example(
     ax.grid(True, linestyle="--", linewidth=0.6, alpha=0.35, zorder=0)
     ax.margins(0.02)
     fig.suptitle(
-        f"Bin {event['bin']} · {event['time']} · "
+        f"Bin {event['bin']} · {event['timestamp']} · "
         f"interval {event['bout_interval']} s"
     )
 
@@ -307,14 +307,14 @@ def plot_replacement_example(
     if local_positions.empty:
         raise ValueError("Cannot animate this event: no cow positions in its interval.")
 
-    frame_times = pd.DatetimeIndex(local_positions["datetime"].drop_duplicates())
+    frame_times = pd.DatetimeIndex(local_positions["timestamp"].drop_duplicates())
     frame_times = frame_times.sort_values()
 
     def update(frame_index: int):
         frame_time = frame_times[frame_index]
         updated_artists = []
         for role, (cow_positions, line, current_point) in cow_tracks.items():
-            visible = cow_positions.loc[cow_positions["datetime"] <= frame_time]
+            visible = cow_positions.loc[cow_positions["timestamp"] <= frame_time]
             line.set_data(visible["x"], visible["y"])
             latest = visible.iloc[-1]
             current_point.set_data([latest["x"]], [latest["y"]])
@@ -387,7 +387,7 @@ def plot_feeding_event(
 
     # Step 1: Select a feeding event (a row of data['feeding'])
     event = feeding_df.iloc[event_index]
-    cow_id = str(event["cow"])
+    cow_id = str(event["cow_id"])
     bin_nr = event["bin"]
 
     print(f"\n--- Selected Feeding Event (row {event_index}) ---")
@@ -400,12 +400,12 @@ def plot_feeding_event(
 
     # Step 2: Find position data for that cow in the time interval between start_time and end_time.
     # Note on timestamps:
-    # - positions['datetime'] is stored in UTC.
+    # - positions['timestamp'] is stored in UTC.
     # - feeding start_time and end_time are recorded in local Swedish time (Europe/Stockholm)
     #   as 'HH:MM:SS' strings.
     # We construct the timestamp using the date from the positions dataset,
     # localize to Europe/Stockholm, and convert to UTC.
-    date_str = str(positions_df["datetime"].min().date())
+    date_str = str(positions_df["timestamp"].min().date())
 
     start_str = str(event["start_time"])
     start_dt = pd.Timestamp(f"{date_str} {start_str}")
@@ -425,9 +425,9 @@ def plot_feeding_event(
 
     # Filter positions for the cow within the feeding interval
     cow_positions = positions_df.loc[
-        positions_df["IDs"].astype(str).eq(cow_id)
-        & positions_df["datetime"].between(start_dt_utc, end_dt_utc)
-    ].sort_values("datetime")
+        positions_df["cow_id"].astype(str).eq(cow_id)
+        & positions_df["timestamp"].between(start_dt_utc, end_dt_utc)
+    ].sort_values("timestamp")
 
     print(
         f"Position fixes found: {len(cow_positions)} "
@@ -577,7 +577,7 @@ def plot_bin_feeding_positions(
     """
     bin_events = data["feeding"].loc[data["feeding"]["bin"] == bin_id]
     total_events = len(bin_events)
-    unique_cows = bin_events["cow"].nunique()
+    unique_cows = bin_events["cow_id"].nunique()
     total_duration = bin_events["duration"].sum() if "duration" in bin_events else 0
 
     print(f"\n--- Feeding Events at Bin {bin_id} ---")

@@ -63,13 +63,13 @@ def calculate_bin_position_statistics(
         )
 
     # Pre-filter positions by the cows that visited these bins for high query speed
-    cows_at_bins = set(target_events["cow"].astype(str).unique())
+    cows_at_bins = set(target_events["cow_id"].astype(str).unique())
     pos_subset = positions_df.loc[
-        positions_df["IDs"].astype(str).isin(cows_at_bins)
+        positions_df["cow_id"].astype(str).isin(cows_at_bins)
     ].copy()
 
     # Group positions by cow ID for fast lookups
-    pos_by_cow = dict(tuple(pos_subset.groupby(pos_subset["IDs"].astype(str))))
+    pos_by_cow = dict(tuple(pos_subset.groupby(pos_subset["cow_id"].astype(str))))
 
     results = []
     for bin_id in bin_list:
@@ -91,7 +91,7 @@ def calculate_bin_position_statistics(
 
         b_fixes = []
         for _, event in b_events.iterrows():
-            cow_id = str(event["cow"])
+            cow_id = str(event["cow_id"])
             if cow_id not in pos_by_cow:
                 continue
             cow_pos = pos_by_cow[cow_id]
@@ -105,7 +105,7 @@ def calculate_bin_position_statistics(
             else:
                 end_dt_utc = pd.to_datetime(event["end_time"], utc=True)
 
-            pts = cow_pos.loc[cow_pos["datetime"].between(start_dt_utc, end_dt_utc)]
+            pts = cow_pos.loc[cow_pos["timestamp"].between(start_dt_utc, end_dt_utc)]
             if not pts.empty:
                 b_fixes.append(pts[["x", "y"]])
 
@@ -122,7 +122,7 @@ def calculate_bin_position_statistics(
                 "std_y": float(inliers["y"].std()) if len(inliers) > 1 else None,
                 "num_fixes": len(all_b),
                 "num_visits": len(b_events),
-                "num_cows": b_events["cow"].nunique(),
+                "num_cows": b_events["cow_id"].nunique(),
                 "num_inliers": len(inliers),
                 "num_outliers": len(outliers),
             })
@@ -135,7 +135,7 @@ def calculate_bin_position_statistics(
                 "std_y": None,
                 "num_fixes": 0,
                 "num_visits": len(b_events),
-                "num_cows": b_events["cow"].nunique(),
+                "num_cows": b_events["cow_id"].nunique(),
                 "num_inliers": 0,
                 "num_outliers": 0,
             })
@@ -173,23 +173,22 @@ def get_bin_feeding_positions(
         print(f"Warning: No feeding events found for bin {bin_id}")
         return pd.DataFrame()
 
-    cows_at_bin = set(bin_events["cow"].astype(str).unique())
+    cows_at_bin = set(bin_events["cow_id"].astype(str).unique())
     # Pre-filter positions by the set of cows who visited this bin for efficiency
-    pos_subset = positions_df.loc[positions_df["IDs"].astype(str).isin(cows_at_bin)].copy()
+    pos_subset = positions_df.loc[positions_df["cow_id"].astype(str).isin(cows_at_bin)].copy()
 
     collected = []
     for visit_idx, event in bin_events.iterrows():
-        cow_id = str(event["cow"])
+        cow_id = str(event["cow_id"])
         start_dt_utc = pd.to_datetime(event["start_time"], utc=True)
         end_dt_utc = pd.to_datetime(event["end_time"], utc=True)
 
         fixes = pos_subset.loc[
-            pos_subset["IDs"].astype(str).eq(cow_id)
-            & pos_subset["datetime"].between(start_dt_utc, end_dt_utc)
+            pos_subset["cow_id"].astype(str).eq(cow_id)
+            & pos_subset["timestamp"].between(start_dt_utc, end_dt_utc)
         ].copy()
 
         if not fixes.empty:
-            fixes["cow_id"] = cow_id
             fixes["bin"] = bin_id
             fixes["visit_idx"] = visit_idx
             collected.append(fixes)

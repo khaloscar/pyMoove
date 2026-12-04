@@ -58,15 +58,15 @@ def build_gos_event_table(
     mooveValidate.check_replacement_dataframe_structure(replacements)
     mooveValidate.check_positions_dataframe_structure(positions)
 
-    position_data = positions[["IDs", "datetime", "x", "y", "velocity"]].copy()
-    position_data["IDs"] = position_data["IDs"].astype("string")
-    position_data["datetime"] = pd.to_datetime(position_data["datetime"], utc=True, errors="raise")
+    position_data = positions[["cow_id", "timestamp", "x", "y", "velocity"]].copy()
+    position_data["cow_id"] = position_data["cow_id"].astype("string")
+    position_data["timestamp"] = pd.to_datetime(position_data["timestamp"], utc=True, errors="raise")
     for column in ("x", "y", "velocity"):
         position_data[column] = pd.to_numeric(
             position_data[column], errors="raise"
         )
 
-    if position_data.duplicated(["IDs", "datetime"]).any():
+    if position_data.duplicated(["cow_id", "timestamp"]).any():
         raise ValueError("positions must have at most one row per cow and timestamp")
 
    #checking that all positions are finite
@@ -75,13 +75,13 @@ def build_gos_event_table(
     ]
 
     cow_tracks = {
-        str(cow_id): group.set_index("datetime")[["x", "y", "velocity"]].sort_index()
-        for cow_id, group in position_data.groupby("IDs", sort=False)
+        str(cow_id): group.set_index("timestamp")[["x", "y", "velocity"]].sort_index()
+        for cow_id, group in position_data.groupby("cow_id", sort=False)
     }
 
     empty_track = pd.DataFrame(
         columns=["x", "y", "velocity"],
-        index=pd.DatetimeIndex([], tz="UTC", name="datetime"),
+        index=pd.DatetimeIndex([], tz="UTC", name="timestamp"),
     )
 
     records: list[dict[str, object]] = []
@@ -89,9 +89,9 @@ def build_gos_event_table(
     zero_fix_counts: dict[str, int] = {}
     unsynchronized_count = 0
     for row_index, event in replacements.iterrows():
-        actor_id = str(event["actor_cow"])
-        reactor_id = str(event["reactor_cow"])
-        time_base = pd.to_datetime(event["time"], utc=True, errors="raise")
+        actor_id = str(event["actor_cow_id"])
+        reactor_id = str(event["reactor_cow_id"])
+        time_base = pd.to_datetime(event["timestamp"], utc=True, errors="raise")
         start = time_base - pd.Timedelta(seconds=relative_start_time)
         bout_interval = float(event["bout_interval"])
         if not np.isfinite(bout_interval) or bout_interval < 0:

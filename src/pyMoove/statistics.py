@@ -39,14 +39,14 @@ def inspect_dataframe(df: pd.DataFrame, name: str = "Dataset")->None:
 
 def inspect_cow_statistics(ID: str, positions: pd.DataFrame, replacements: pd.DataFrame)->None:
     """Inspect individual cow, how many times actor, which repl. events are it associated with? And so on"""
-    """positions: ['NIDs', 'IDs', 'Time', 'x', 'y', 'Inter', 'velocity', 'datetime']"""
-    """replacements: ['reactor_cow', 'bin', 'time', 'actor_cow', 'bout_interval']"""
+    """positions: ['anispace_id', 'cow_id', 'relative_time_s', 'x', 'y', 'is_interpolated', 'velocity', 'timestamp']"""
+    """replacements: ['reactor_cow_id', 'bin', 'timestamp', 'actor_cow_id', 'bout_interval']"""
 
-    mask_positions = positions["IDs"] == ID
+    mask_positions = positions["cow_id"] == ID
     cow_positions = positions[mask_positions]
 
-    actor_mask = replacements["actor_cow"] == ID
-    reactor_mask = replacements["reactor_cow"] == ID
+    actor_mask = replacements["actor_cow_id"] == ID
+    reactor_mask = replacements["reactor_cow_id"] == ID
     cow_events = replacements[actor_mask | reactor_mask]
 
     # Basic information about the cow, how many times is reactor and actor
@@ -59,10 +59,10 @@ def inspect_cow_statistics(ID: str, positions: pd.DataFrame, replacements: pd.Da
     print(f"Total replacement events: {len(cow_events)}")
 
     # All cows displaced by this cow as an actor
-    reactors = replacements.loc[actor_mask, "reactor_cow"]
+    reactors = replacements.loc[actor_mask, "reactor_cow_id"]
 
     # actor cows that replaced this cow
-    actors = replacements.loc[reactor_mask, "actor_cow"]
+    actors = replacements.loc[reactor_mask, "actor_cow_id"]
 
     # Most frequently replaced cows
     reactor_counts = reactors.value_counts().head(5)
@@ -91,10 +91,10 @@ def inspect_cow_statistics(ID: str, positions: pd.DataFrame, replacements: pd.Da
     # How much of the position data has been interpolated for this cow?
     if not cow_positions.empty:
         print("\nPositioning statistics:")
-        print(f"First observation: {cow_positions['datetime'].min()}")
-        print(f"Last observation:  {cow_positions['datetime'].max()}")
+        print(f"First observation: {cow_positions['timestamp'].min()}")
+        print(f"Last observation:  {cow_positions['timestamp'].max()}")
 
-        print(f"Interpolated observations: {cow_positions['Inter'].mean():.1%}")
+        print(f"Interpolated observations: {cow_positions['is_interpolated'].mean():.1%}")
         print(f"Median velocity: {cow_positions['velocity'].median():.3f} m/s")
         print(f"Maximum velocity: {cow_positions['velocity'].max():.3f} m/s")
 
@@ -124,21 +124,21 @@ def compute_replacement_event_statistics(
 
     # Group positions by cow once for faster access
     cow_positions = {
-        str(ID): group.set_index("datetime")[["x", "y"]].sort_index()
-        for ID, group in positions.groupby("IDs")
+        str(ID): group.set_index("timestamp")[["x", "y"]].sort_index()
+        for ID, group in positions.groupby("cow_id")
     }
 
     empty = pd.DataFrame(
         columns=["x", "y"],
-        index=pd.DatetimeIndex([], tz="UTC", name="datetime"),
+        index=pd.DatetimeIndex([], tz="UTC", name="timestamp"),
     )
 
     for _, event in repl.iterrows():
 
-        actor_id = str(event["actor_cow"])
-        reactor_id = str(event["reactor_cow"])
+        actor_id = str(event["actor_cow_id"])
+        reactor_id = str(event["reactor_cow_id"])
 
-        t = event["time"]
+        t = event["timestamp"]
         dt = pd.Timedelta(seconds=event["bout_interval"])
 
         # Look at a replacement event, 
@@ -177,10 +177,10 @@ def compute_replacement_event_statistics(
         # Store statistics for this event
         event_statistics.append({
             "repl_id": event["repl_id"],
-            "actor_cow": actor_id,
-            "reactor_cow": reactor_id,
+            "actor_cow_id": actor_id,
+            "reactor_cow_id": reactor_id,
             "bin": event["bin"],
-            "time": t,
+            "timestamp": t,
             "bout_interval": event["bout_interval"],
 
             "n_actor": len(actor_pos),
@@ -310,10 +310,10 @@ def compute_bin_interaction_time_gaps(
 
     events = bin_interactions.copy()
 
-    events["time"] = pd.to_datetime(events["time"], utc=True)
+    events["timestamp"] = pd.to_datetime(events["timestamp"], utc=True)
 
     pairs = np.sort(
-        events[["actor_cow", "reactor_cow"]]
+        events[["actor_cow_id", "reactor_cow_id"]]
         .astype(str)
         .to_numpy(),
         axis=1,
@@ -327,21 +327,21 @@ def compute_bin_interaction_time_gaps(
     if same_bin:
         groups.insert(0, "bin")
 
-    events = events.sort_values(groups + ["time"])
+    events = events.sort_values(groups + ["timestamp"])
 
     grouped = events.groupby(groups)
 
     events["time_gap_s"] = (
-        grouped["time"].diff().dt.total_seconds()
+        grouped["timestamp"].diff().dt.total_seconds()
     )
 
     events["previous_bin"] = grouped["bin"].shift()
-    events["previous_actor"] = grouped["actor_cow"].shift()
-    events["previous_reactor"] = grouped["reactor_cow"].shift()
+    events["previous_actor"] = grouped["actor_cow_id"].shift()
+    events["previous_reactor"] = grouped["reactor_cow_id"].shift()
 
     events["roles_reversed"] = (
-        (events["actor_cow"] == events["previous_reactor"])
-        & (events["reactor_cow"] == events["previous_actor"])
+        (events["actor_cow_id"] == events["previous_reactor"])
+        & (events["reactor_cow_id"] == events["previous_actor"])
     )
 
     return events
