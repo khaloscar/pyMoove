@@ -38,14 +38,17 @@ def save_dataframe_to_parquet(df: pd.DataFrame, filePath: str | Path)->None:
 def load_positions_parquet(filePath: str | Path)->pd.DataFrame:
     """Load processed position data from parquet file into panda Dataframe
     filePath: Path to file str or Path"""
-    dataset = pd.read_parquet(filePath)
 
-    # Consistent type format for ID's
-    dataset["IDs"] = dataset["IDs"].astype("string")
-    dataset["NIDs"] = dataset["NIDs"].astype("string")
+    dataset = pd.read_parquet(filePath).rename(
+        columns=mooveValidate.POSITION_COLUMN_MAPPING
+    )
 
-    # Consistent time-format to utc
-    dataset["datetime"] = dataset["datetime"].dt.tz_convert("UTC")
+    # Consistent type format for IDs
+    dataset["cow_id"] = dataset["cow_id"].astype("string")
+    dataset["anispace_id"] = dataset["anispace_id"].astype("string")
+
+    # Consistent time format to UTC
+    dataset["timestamp"] = dataset["timestamp"].dt.tz_convert("UTC")
 
     return dataset
 
@@ -58,14 +61,16 @@ def load_replacements_parquet(filePath: str | Path)->pd.DataFrame:
     """Load processed replacements data from parquet file into panda Dataframe
     filePath: Path to file str or Path"""
 
-    dataset = pd.read_parquet(filePath)
+    dataset = pd.read_parquet(filePath).rename(
+        columns=mooveValidate.REPLACEMENT_COLUMN_MAPPING
+    )
 
-    # Consistent type format for ID's
-    dataset["actor_cow"] = dataset["actor_cow"].astype("string")
-    dataset["reactor_cow"] = dataset["reactor_cow"].astype("string")
+    # Consistent type format for IDs
+    dataset["actor_cow_id"] = dataset["actor_cow_id"].astype("string")
+    dataset["reactor_cow_id"] = dataset["reactor_cow_id"].astype("string")
 
-    # Consistent time-format to utc
-    dataset["time"] = dataset["time"].dt.tz_convert("UTC")
+    # Consistent time format to UTC
+    dataset["timestamp"] = dataset["timestamp"].dt.tz_convert("UTC")
 
     # Assign ID's to replacement events:
     if "repl_id" not in dataset.columns:
@@ -79,7 +84,11 @@ def load_replacements_parquet(filePath: str | Path)->pd.DataFrame:
 def load_feeding_parquet(filePath: str | Path)->pd.DataFrame:
     """Load feeding parquet"""
 
-    dataset = pd.read_parquet(filePath)
+    dataset = pd.read_parquet(filePath).rename(
+        columns=mooveValidate.FEEDING_COLUMN_MAPPING
+    )
+
+    dataset["cow_id"] = dataset["cow_id"].astype("string")
 
     date = pd.to_datetime(
         Path(filePath).stem.split("_")[-1],
@@ -214,17 +223,21 @@ def load_processed_dataset(
 
 def load_bin_interactions_parquet(filePath: str | Path) -> pd.DataFrame:
 
-    df = pd.read_parquet(filePath)
+    df = pd.read_parquet(filePath).rename(
+        columns=mooveValidate.REPLACEMENT_COLUMN_MAPPING
+    )
 
     df = df.astype({
         "repl_id": "string",
-        "reactor_cow": "string",
-        "actor_cow": "string",
+        "reactor_cow_id": "string",
+        "actor_cow_id": "string",
         "bin": "int32",
         "bout_interval": "float64",
     })
 
-    df["time"] = pd.to_datetime(df["time"], utc=True)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+
+    mooveValidate.check_replacement_dataframe_structure(df)
 
     return df
 

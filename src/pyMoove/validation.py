@@ -1,21 +1,18 @@
 """Checks for the various dataframes used, can be used to ensure that the passed dataframes has the expected structure."""
 import pandas as pd
 
-#NOTE: Currently, columns may be defined at different places, 
-#NOTE: perhaps one central definition should be used and modified?
-#TODO: Look into this
-#NOTE: Can be added here for convenience.. ?
 
+######################################################################
+# Required dataframe structures, centralized definitons
+######################################################################
 
-# Required DataFrame columns
-# Centrialized definiton
 
 REPLACEMENT_COLUMNS = [
     "repl_id",
-    "reactor_cow",
+    "reactor_cow_id",
     "bin",
-    "time",
-    "actor_cow",
+    "timestamp",
+    "actor_cow_id",
     "bout_interval",
 ]
 
@@ -29,24 +26,24 @@ GOS_EVENT_COLUMNS = [
 ]
 
 POSITION_COLUMNS = [
-    "NIDs",
-    "IDs",
-    "Time",
+    "anispace_id",
+    "cow_id",
+    "relative_time_s",
     "x",
     "y",
-    "Inter",
+    "is_interpolated",
     "velocity",
-    "datetime",
+    "timestamp",
 ]
 
 FEEDING_COLUMNS = [
-    "cow",
+    "cow_id",
     "bin",
     "start_time",
     "end_time",
     "duration",
     "intake",
-    "transponder",
+    "rtls_tag_id",
     "start_weight",
     "end_weight",
 ]
@@ -57,13 +54,7 @@ BIN_STATS_COLUMNS = [
     "centroid_y",
 ]
 
-REPLACEMENT_STATISTICS_COLUMNS = [
-    "repl_id",
-    "actor_cow",
-    "reactor_cow",
-    "bin",
-    "time",
-    "bout_interval",
+REPLACEMENT_STATISTICS_COLUMNS = REPLACEMENT_COLUMNS + [
     "n_actor",
     "n_reactor",
     "n_matches",
@@ -77,6 +68,34 @@ REPLACEMENT_STATISTICS_COLUMNS = [
     "reactor_bin_mean_m",
     "reactor_bin_max_m",
 ]
+
+######################################################################
+# Mappings from the parquets etc to consistent naming in pyMoove
+######################################################################
+
+
+POSITION_COLUMN_MAPPING = {
+    "NIDs": "anispace_id",
+    "IDs": "cow_id",
+    "Time": "relative_time_s",
+    "Inter": "is_interpolated",
+    "datetime": "timestamp",
+}
+
+FEEDING_COLUMN_MAPPING = {
+    "cow": "cow_id",
+    "transponder": "rtls_tag_id",
+}
+
+REPLACEMENT_COLUMN_MAPPING = {
+    "actor_cow": "actor_cow_id",
+    "reactor_cow": "reactor_cow_id",
+    "time": "timestamp",
+}
+
+######################################################################
+# Various functions for verifying dataframe structures
+######################################################################
 
 
 def _check_columns(df: pd.DataFrame, expected_columns: list[str], name: str)->None:
