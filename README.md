@@ -134,7 +134,7 @@ from pyMoove.evaluation import (
 
 Other functionality is organized into modules, including `pyMoove.io`, `pyMoove.cleaning`, `pyMoove.calculations`, `pyMoove.statistics`, `pyMoove.interaction_detection`, and `pyMoove.plotting`.
 
-For notebook-based walkthroughs, see [`example.ipynb`](https://nbviewer.org/github/khaloscar/pyMoove/blob/main/example.ipynb) for classifier training and evaluation, and [`analysis.ipynb`](https://nbviewer.org/github/khaloscar/pyMoove/blob/main/analysis.ipynb) for exploratory event statistics and plots.
+For notebook-based walkthroughs, see [`example.ipynb`](https://nbviewer.org/github/khaloscar/pyMoove/blob/main/examples/example.ipynb) for classifier training and evaluation, and [`analysis.ipynb`](https://nbviewer.org/github/khaloscar/pyMoove/blob/main/examples/analysis.ipynb) for exploratory event statistics and plots.
 
 ## Development
 
