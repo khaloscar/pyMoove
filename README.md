@@ -74,6 +74,25 @@ If you do not run the preprocessing scripts, provide these files in a data direc
 
 The date suffixes on the feeding and replacement files must refer to the same day. `load_processed_dataset(data_dir, date="YYYYMMDD")` selects that day's files; when there is exactly one feeding/replacement pair, the `date` argument can be omitted. The positions filename is fixed within each processed-data folder.
 
+### Standardized column names
+
+When loading processed datasets through pyMoove, legacy column names are automatically mapped to a consistent internal naming scheme. The original Parquet files remain unchanged.
+
+| Dataset | Original column | Standardized column |
+|---|---|---|
+| Positions | `NIDs` | `anispace_id` |
+| Positions | `IDs` | `cow_id` |
+| Positions | `Time` | `relative_time_s` |
+| Positions | `Inter` | `is_interpolated` |
+| Positions | `datetime` | `timestamp` |
+| Feeding | `cow` | `cow_id` |
+| Feeding | `transponder` | `rtls_tag_id` |
+| Replacements | `actor_cow` | `actor_cow_id` |
+| Replacements | `reactor_cow` | `reactor_cow_id` |
+| Replacements | `time` | `timestamp` |
+
+Column mappings and expected DataFrame schemas are defined centrally in `src/pyMoove/validation.py`. Absolute timestamps are standardized to UTC.
+
 ## Quick start
 
 The package provides tools for loading processed data, constructing feeding-displacement events, and extracting features. The data files are not included in the package; prepare them using the project's data-processing workflow first.

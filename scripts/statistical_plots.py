@@ -61,7 +61,7 @@ def save_figure(fig, directory, filename):
 
 # Data loading
 
-dataset = mooveIO.load_processed_dataset(data_dir)
+dataset = mooveIO.load_processed_dataset(data_dir, date="20251010")
 
 bin_stats_path = data_dir / "bin_position_stats.parquet"
 

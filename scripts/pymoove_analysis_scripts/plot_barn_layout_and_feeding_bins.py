@@ -2,11 +2,9 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 from pyMoove import io, plotting, calculations
-from zone_info import get_zone_info
+from scripts.zone_info import get_zone_info
 
-
-# Paths
-ROOT_DIR = Path(__file__).resolve().parents[1]
+ROOT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT_DIR / "data"
 OUTPUT_DIR = DATA_DIR / "barnlayout"
 
