@@ -48,19 +48,19 @@ def plot_precision_recall_curve(
     y_true: ArrayLike,
     y_score: ArrayLike,
     *,
+    name: str,
     positive_label: object = 1,
     ax: Axes | None = None,
 ) -> Axes:
-    """Plot precision against recall over score thresholds."""
     ax = _get_axes(ax)
     PrecisionRecallDisplay.from_predictions(
         y_true,
         y_score,
         pos_label=positive_label,
         ax=ax,
+        name=name,
     )
     return ax
-
 
 def plot_recall_sensitivity_curve(
     y_true: ArrayLike,
