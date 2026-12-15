@@ -9,13 +9,13 @@ Two style templates for consistent visualizations:
 Load the desired style before generating figures:
 
 ```python
-plt.style.use("styles/report.mplstyle")
+plt.style.use("plotStyles/report.mplstyle")
 ```
 
 or
 
 ```python
-plt.style.use("styles/poster.mplstyle")
+plt.style.use("plotStyles/poster.mplstyle")
 ```
 
 Paths are relative to the current working directory.

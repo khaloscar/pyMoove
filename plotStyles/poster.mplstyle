@@ -12,6 +12,10 @@ legend.title_fontsize: 18
 
 # Axes
 axes.linewidth: 1.4
+
+# Axis spines
+axes.spines.left: False
+axes.spines.bottom: False
 axes.spines.top: False
 axes.spines.right: False
 
