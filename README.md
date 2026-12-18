@@ -134,7 +134,6 @@ from pyMoove.models import (
     make_dummy_model,
     make_hist_gradient_boosting_model,
     make_logistic_regression_model,
-    make_mlp_model,
     make_random_forest_model,
 )
 ```
